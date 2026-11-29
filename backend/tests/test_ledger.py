@@ -21,12 +21,13 @@ from app.models import Category, Expense, Subcategory
 Api = Callable[..., Response]
 
 WORKBOOK_CATEGORIES = [
-    ("Bills", ["Water", "Electricity", "Heating", "Home Internet", "Phone Plan"]),
+    ("Bills", ["Water", "Electricity", "Heating", "Home Internet", "Phone Plan", "Building Administration"]),
     ("Groceries", []),
     ("Beauty", ["Hairdresser", "Face", "Body", "Hair"]),
     ("Transports", ["Bus", "Spark", "Bolt/Uber"]),
     ("Eat out", ["Restaurants", "Cafe"]),
     ("Clothes", []),
+    ("Other", []),
 ]
 # November amounts from the workbook; it has no transaction dates, so these are illustrative.
 WORKBOOK_NOVEMBER_EXPENSES = [
@@ -175,7 +176,60 @@ def test_expense_is_recorded_with_category_and_subcategory(api: Api) -> None:
     assert read_month(api, "/expenses", "2025-11") == [expense]
 
 
-@pytest.mark.parametrize("category", ["Groceries", "Clothes"])
+def test_expense_note_round_trips_at_the_character_limit(api: Api) -> None:
+    note = "\U0001f427" * 50
+    response = api("POST", "/expenses", json={
+        "transaction_date": "2025-11-03", "amount": "12.36", "note": note,
+        **category_reference(api, "Other"),
+    })
+    assert response.status_code == 201
+    assert response.json()["note"] == note
+    assert read_month(api, "/expenses", "2025-11")[0]["note"] == note
+
+
+@pytest.mark.parametrize("kind", ["expense", "bill"])
+@pytest.mark.parametrize("note", ["x" * 51, "\x00"])
+def test_invalid_note_is_rejected_without_storing_a_record(api: Api, kind: str, note: str) -> None:
+    if kind == "expense":
+        path = "/expenses"
+        payload = {
+            "transaction_date": "2025-11-03", "amount": "12.36",
+            **category_reference(api, "Other"),
+        }
+    else:
+        path = "/bills"
+        payload = {
+            "recurrence": "one_off", "due_date": "2025-11-03", "amount": "12.36",
+            **category_reference(api, "Bills", "Building Administration"),
+        }
+    response = api("POST", path, json={**payload, "note": note})
+    assert_invalid(response, "note")
+    assert read_month(api, path, "2025-11") == []
+
+
+def test_bill_note_is_returned_and_copied_to_paid_expense(api: Api, ledger_app: FastAPI) -> None:
+    note = "Building maintenance"
+    response = api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-11-03", "amount": "12.36",
+        "note": note, **category_reference(api, "Bills", "Building Administration"),
+    })
+    assert response.status_code == 201
+    assert response.json()["note"] == note
+    occurrence = read_month(api, "/bills", "2025-11")[0]
+    assert occurrence["bill"]["note"] == note
+    paid = api("POST", f"/bills/occurrences/{occurrence['id']}/pay", json={
+        "paid_amount": "12.36", "paid_date": "2025-11-03",
+    })
+    assert paid.status_code == 200
+    assert paid.json()["bill"]["note"] == note
+    with Session(ledger_app.state.database_engine) as session:
+        expense = session.scalar(select(Expense))
+        assert expense is not None
+        assert expense.note == note
+    assert read_month(api, "/bills", "2025-12")[0]["bill"]["note"] == note
+
+
+@pytest.mark.parametrize("category", ["Groceries", "Clothes", "Other"])
 def test_expense_without_subcategories_does_not_require_one(api: Api, category: str) -> None:
     response = record_expense(api, "2025-11-03", "30.33", category)
 
@@ -399,6 +453,7 @@ def test_summary_keeps_partner_incomes_separate_and_combines_totals(
             {"category": {"id": 4, "name": "Transports"}, "month": "2025-11", "limit": None, "spent": "18.89", "percent": "0.00", "state": "unset"},
             {"category": {"id": 5, "name": "Eat out"}, "month": "2025-11", "limit": None, "spent": "81.19", "percent": "0.00", "state": "unset"},
             {"category": {"id": 6, "name": "Clothes"}, "month": "2025-11", "limit": None, "spent": "520.94", "percent": "0.00", "state": "unset"},
+            {"category": {"id": 7, "name": "Other"}, "month": "2025-11", "limit": None, "spent": "0.00", "percent": "0.00", "state": "unset"},
         ],
     }
 
@@ -830,7 +885,7 @@ def test_bill_rejects_subcategory_from_another_category(api: Api) -> None:
     assert read_month(api, "/bills", "2025-12") == []
 
 
-@pytest.mark.parametrize("subcategory", ["Water", "Electricity", "Heating", "Home Internet", "Phone Plan"])
+@pytest.mark.parametrize("subcategory", ["Water", "Electricity", "Heating", "Home Internet", "Phone Plan", "Building Administration"])
 def test_bill_accepts_each_approved_subcategory(api: Api, subcategory: str) -> None:
     response = api("POST", "/bills", json={
         "recurrence": "one_off", "due_date": "2025-12-10", "amount": "40.00",

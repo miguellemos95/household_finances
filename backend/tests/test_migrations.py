@@ -41,6 +41,71 @@ def test_models_do_not_drift_from_migrations(
     command.check(alembic_config)
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_notes_migration_preserves_existing_data_and_classifications(
+    tmp_path, monkeypatch, alembic_config: Config, existing: bool
+) -> None:
+    database_url = f"sqlite+pysqlite:///{(tmp_path / 'notes.db').as_posix()}"
+    monkeypatch.setenv("APP_DATABASE_URL", database_url)
+    command.upgrade(alembic_config, "0005_bill_category")
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO expenses (transaction_date, amount, category_id) "
+            "SELECT '2025-11-03', 12.36, id FROM categories WHERE name = 'Groceries'"
+        )
+        if existing:
+            connection.exec_driver_sql(
+                "INSERT INTO categories (name, position, is_bill_category) VALUES ('Other', 20, false)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO subcategories (category_id, name, position) "
+                "SELECT id, 'Building Administration', 30 FROM categories WHERE is_bill_category"
+            )
+    command.upgrade(alembic_config, "head")
+    with engine.connect() as connection:
+        other = connection.exec_driver_sql(
+            "SELECT id, position FROM categories WHERE name = 'Other' AND NOT is_bill_category"
+        ).one()
+        building = connection.exec_driver_sql(
+            "SELECT s.id, s.position FROM subcategories s JOIN categories c ON c.id = s.category_id "
+            "WHERE s.name = 'Building Administration' AND c.is_bill_category"
+        ).one()
+        assert connection.exec_driver_sql("SELECT note FROM expenses").scalar_one() is None
+        if existing:
+            assert other.position == 20
+            assert building.position == 30
+    with pytest.raises(IntegrityError):
+        with engine.begin() as connection:
+            connection.exec_driver_sql("UPDATE expenses SET note = ?", ("x" * 51,))
+    command.downgrade(alembic_config, "0005_bill_category")
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql("SELECT id FROM categories WHERE name = 'Other'").scalar_one() == other.id
+        assert connection.exec_driver_sql(
+            "SELECT id FROM subcategories WHERE name = 'Building Administration'"
+        ).scalar_one() == building.id
+        assert connection.exec_driver_sql("SELECT COUNT(*) FROM expenses").scalar_one() == 1
+    engine.dispose()
+
+
+def test_notes_migration_requires_a_flagged_bill_category(
+    tmp_path, monkeypatch, alembic_config: Config
+) -> None:
+    database_url = f"sqlite+pysqlite:///{(tmp_path / 'missing_bill.db').as_posix()}"
+    monkeypatch.setenv("APP_DATABASE_URL", database_url)
+    command.upgrade(alembic_config, "0005_bill_category")
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("UPDATE categories SET is_bill_category = false")
+    with pytest.raises(IntegrityError):
+        command.upgrade(alembic_config, "head")
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM categories WHERE name = 'Other'"
+        ).scalar_one() == 0
+    engine.dispose()
+
+
 def test_bill_category_migration_preserves_data_and_enforces_uniqueness(
     tmp_path, monkeypatch, alembic_config: Config
 ) -> None:

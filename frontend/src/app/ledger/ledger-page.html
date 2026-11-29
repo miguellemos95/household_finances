@@ -102,7 +102,7 @@
             #billCreateForm
             class="bill-create"
             (submit)="
-              recordBill(billRecurrence, billDueDate, billAmount, billSubcategory);
+              recordBill(billRecurrence, billDueDate, billAmount, billSubcategory, billNote);
               $event.preventDefault()
             "
           >
@@ -123,6 +123,8 @@
                   <option [value]="subcategory.id">{{ subcategory.name }}</option>
                 }
               </select>
+              <label for="bill-note">Note (optional, up to 50 characters)</label>
+              <input id="bill-note" type="text" #billNote />
               @if (billSubcategories().length === 0) {
                 <p class="notice notice-error" role="alert">
                   Bill categories are unavailable. Reload the ledger and try again.
@@ -151,6 +153,9 @@
                   <span class="bill-status">{{ bill.status }}</span>
                 </div>
                 <p>Due {{ bill.due_date | date: 'd MMM y' }}</p>
+                @if (bill.bill.note) {
+                  <p>Note: {{ bill.bill.note }}</p>
+                }
                 @if (bill.status !== 'paid') {
                   <label [for]="'bill-occurrence-' + bill.id">Amount</label>
                   <div class="bill-actions">
@@ -233,6 +238,7 @@
                 <th scope="col">Date</th>
                 <th scope="col">Category</th>
                 <th scope="col">Subcategory</th>
+                <th scope="col">Note</th>
                 <th scope="col" class="numeric">Amount</th>
               </tr>
             </thead>
@@ -242,6 +248,7 @@
                   <td>{{ expense.transaction_date | date: 'd MMM y' }}</td>
                   <td>{{ expense.category.name }}</td>
                   <td>{{ expense.subcategory?.name ?? '—' }}</td>
+                  <td>{{ expense.note || '—' }}</td>
                   <td class="numeric">{{ expense.amount | currency: 'EUR' }}</td>
                 </tr>
               }

@@ -22,6 +22,7 @@ import {
   Expense,
   LedgerApi,
   MonthlySummary,
+  NOTE_MAX_LENGTH,
 } from './ledger-api';
 import { formatMonth, isMonth, shiftMonth, toIsoDate, toMonth } from './month';
 import { PartnerIncome } from './partner-income';
@@ -41,6 +42,7 @@ interface BillDraft {
   dueDate: string;
   amount: string;
   subcategory: string;
+  note: string;
 }
 
 function sameAmount(first: string, second: string): boolean {
@@ -71,6 +73,7 @@ export class LedgerPage implements OnInit {
   @ViewChild('billDueDate') private billDueDate?: ElementRef<HTMLInputElement>;
   @ViewChild('billAmount') private billAmount?: ElementRef<HTMLInputElement>;
   @ViewChild('billSubcategory') private billSubcategory?: ElementRef<HTMLSelectElement>;
+  @ViewChild('billNote') private billNote?: ElementRef<HTMLInputElement>;
   @ViewChildren('budgetInput') private budgetInputs!: QueryList<ElementRef<HTMLInputElement>>;
   @ViewChildren('billAmountInput') private billAmountInputs!: QueryList<
     ElementRef<HTMLInputElement>
@@ -205,7 +208,7 @@ export class LedgerPage implements OnInit {
   }
 
   private emptyBillDraft(): BillDraft {
-    return { recurrence: 'one_off', dueDate: '', amount: '', subcategory: '' };
+    return { recurrence: 'one_off', dueDate: '', amount: '', subcategory: '', note: '' };
   }
 
   private currentBillDraft(): BillDraft {
@@ -214,6 +217,7 @@ export class LedgerPage implements OnInit {
       dueDate: this.billDueDate?.nativeElement.value ?? '',
       amount: this.billAmount?.nativeElement.value ?? '',
       subcategory: this.billSubcategory?.nativeElement.value ?? '',
+      note: this.billNote?.nativeElement.value ?? '',
     };
   }
 
@@ -229,7 +233,8 @@ export class LedgerPage implements OnInit {
       bill.recurrence !== this.billDraftBaseline.recurrence ||
       bill.dueDate !== this.billDraftBaseline.dueDate ||
       bill.amount !== this.billDraftBaseline.amount ||
-      bill.subcategory !== this.billDraftBaseline.subcategory
+      bill.subcategory !== this.billDraftBaseline.subcategory ||
+      bill.note !== this.billDraftBaseline.note
     );
   }
 
@@ -300,10 +305,16 @@ export class LedgerPage implements OnInit {
     dueDate: HTMLInputElement,
     amount: HTMLInputElement,
     subcategory: HTMLSelectElement,
+    note: HTMLInputElement,
   ): void {
     const parsedAmount = amount.value.trim().replace(',', '.');
     const category = this.billCategory();
     const subcategoryId = Number(subcategory.value);
+    if (Array.from(note.value).length > NOTE_MAX_LENGTH) {
+      this.billError.set('Note must be 50 characters or fewer.');
+      this.billSaved.set(false);
+      return;
+    }
     if (!category || this.billSubcategories().length === 0) {
       this.billError.set('Bill categories are unavailable. Reload the ledger and try again.');
       this.billSaved.set(false);
@@ -327,6 +338,7 @@ export class LedgerPage implements OnInit {
         amount: parsedAmount,
         category_id: category.id,
         subcategory_id: subcategoryId,
+        note: note.value || null,
       })
       .pipe(finalize(() => this.billSaving.set(false)))
       .subscribe({

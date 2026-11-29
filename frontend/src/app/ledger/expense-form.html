@@ -55,6 +55,14 @@
       </div>
     }
 
+    <div class="field">
+      <label for="expense-note">Note (optional, up to 50 characters)</label>
+      <input id="expense-note" type="text" formControlName="note" />
+      @if (showError(form.controls.note)) {
+        <p class="field-error">Note must be 50 characters or fewer.</p>
+      }
+    </div>
+
     <button type="submit" class="button" [disabled]="saving()">Add expense</button>
 
     @if (failure(); as message) {

@@ -110,19 +110,22 @@ npm run build
 ## Ledger endpoints
 
 Amounts are EUR decimal strings with up to two decimals, for example `"12.36"`. Months use `YYYY-MM`.
+Expenses and bills may include an optional `note` of up to 50 characters. Bill
+notes are copied to the internal expense record when paid. Existing requests
+may omit the field. Notes containing a NUL character are rejected.
 
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /categories` | Categories with their `is_bill_category` flag and stored subcategories. |
 | `GET /members` | The two household partners. |
 | `PATCH /members/{id}` | Change a partner's label. |
-| `POST /expenses` | Record a household expense with `transaction_date`, `amount`, and a non-bill `category_id`; `subcategory_id` is required when the category has subcategories. |
+| `POST /expenses` | Record a household expense with `transaction_date`, `amount`, a non-bill `category_id` and optional `note`; `subcategory_id` is required when the category has subcategories. |
 | `GET /expenses?month=` | Non-bill-category expenses whose transaction date falls in the month. Bill-category records remain included in totals and budgets. |
 | `POST /incomes` | Record a partner's income for a month with `member_id`, `month` and `amount`; one per partner per month. |
 | `GET /incomes?month=` | Incomes recorded for the month. |
 | `GET /summary?month=` | Each partner's income, combined income, combined expenses and remaining balance. |
 | `PUT /budgets/{category_id}?month=YYYY-MM` | Set or update a category budget for a month. |
-| `POST /bills` | Create a one-off or monthly bill with a due date, amount, the flagged bill category and one of its stored subcategories. |
+| `POST /bills` | Create a one-off or monthly bill with a due date, amount, the flagged bill category, one of its stored subcategories and an optional `note`. |
 | `GET /bills?month=YYYY-MM` | Show occurrences due in the month, earlier unpaid occurrences, and occurrences paid in the month. |
 | `PUT /bills/occurrences/{id}/amount` | Adjust an unpaid occurrence's amount. |
 | `POST /bills/occurrences/{id}/pay` | Mark an occurrence paid with its actual `paid_amount` and `paid_date`; creates one household expense on that date. |

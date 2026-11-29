@@ -11,11 +11,13 @@ import {
 import { finalize } from 'rxjs';
 import { AMOUNT_HINT, amountValidator, parseAmount } from './amount';
 import { describeApiError } from './api-error';
-import { Category, Expense, LedgerApi } from './ledger-api';
+import { Category, Expense, LedgerApi, NOTE_MAX_LENGTH } from './ledger-api';
 import { toIsoDate } from './month';
 
 const notInFuture: ValidatorFn = (control) =>
   control.value > toIsoDate(new Date()) ? { future: true } : null;
+const noteLength: ValidatorFn = (control) =>
+  Array.from(control.value as string).length > NOTE_MAX_LENGTH ? { maxlength: true } : null;
 
 @Component({
   selector: 'app-expense-form',
@@ -39,6 +41,7 @@ export class ExpenseForm {
     amount: new FormControl('', { nonNullable: true, validators: [amountValidator] }),
     categoryId: new FormControl<number | null>(null, [Validators.required]),
     subcategoryId: new FormControl<number | null>(null),
+    note: new FormControl('', { nonNullable: true, validators: [noteLength] }),
   });
   private savedValues = this.form.getRawValue();
   private readonly categoryId = toSignal(this.form.controls.categoryId.valueChanges, {
@@ -60,7 +63,8 @@ export class ExpenseForm {
       current.transactionDate !== this.savedValues.transactionDate ||
       current.amount !== this.savedValues.amount ||
       current.categoryId !== this.savedValues.categoryId ||
-      current.subcategoryId !== this.savedValues.subcategoryId
+      current.subcategoryId !== this.savedValues.subcategoryId ||
+      current.note !== this.savedValues.note
     );
   }
 
@@ -75,6 +79,7 @@ export class ExpenseForm {
       amount: '',
       categoryId: null,
       subcategoryId: null,
+      note: '',
     });
     this.savedValues = this.form.getRawValue();
     this.failure.set(null);
@@ -94,7 +99,7 @@ export class ExpenseForm {
   protected submit(): void {
     this.failure.set(null);
     const submitted = this.form.getRawValue();
-    const { transactionDate, amount, categoryId, subcategoryId } = submitted;
+    const { transactionDate, amount, categoryId, subcategoryId, note } = submitted;
     const parsedAmount = parseAmount(amount);
     if (this.form.invalid || parsedAmount === null || categoryId === null) {
       this.form.markAllAsTouched();
@@ -108,6 +113,7 @@ export class ExpenseForm {
         amount: parsedAmount,
         category_id: categoryId,
         subcategory_id: subcategoryId,
+        note: note || null,
       })
       .pipe(finalize(() => this.saving.set(false)))
       .subscribe({
