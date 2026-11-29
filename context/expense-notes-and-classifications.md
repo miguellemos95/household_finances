@@ -3,9 +3,9 @@
 ## Status
 
 Issue [#20](https://github.com/miguellemos95/household_finances/issues/20) is
-registered. The user approved the design and a maximum note length of 50
-characters on 2026-11-29. Implementation and local verification are complete;
-the change is awaiting user review.
+closed following the user's merge of [PR #21](https://github.com/miguellemos95/household_finances/pull/21).
+The user approved the design and a maximum note length of 50 characters on
+2026-11-29. Acceptance criteria were verified after merge.
 
 ## Objective and actors
 
@@ -95,9 +95,18 @@ sequenceDiagram
 Executed on 2026-11-29: `python -m pytest -q` against temporary SQLite:
 116 passed, 2 PostgreSQL-only concurrency tests skipped; `npm test -- --watch=false`:
 63 passed; `npm run build`: passed. A PostgreSQL migration check used a new
-schema inside a transaction, which was rolled back and verified absent. The
-user's existing database was not migrated. Frontend tests used mocked API
-responses; no live browser integration test was run.
+schema inside a transaction, which was rolled back and verified absent.
+
+After PR #21 was merged, the user authorized migrating the local household
+database. Revision `0006_notes_classifications` was applied; all pre-existing
+columns and rows in the application tables compared unchanged. The running API
+and browser displayed the existing classifications and optional note fields.
+A separate temporary PostgreSQL database was used for browser writes and
+targeted tests, then removed. The browser test saved and displayed expense and
+bill notes, rejected a 51-character note, paid the bill, and verified the copied
+note in the generated expense. No test entries were added to the household
+database. The targeted PostgreSQL run, including both concurrency tests, passed
+21 tests: `python -m pytest -q -k 'note or concurrent or categories_match or bill_accepts_each or expense_without_subcategories'`.
 
 | Test ID | Requirement / acceptance criterion | Level / scenario | Expected outcome | Actual outcome | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -109,5 +118,6 @@ responses; no live browser integration test was run.
 | ENC-T06 | AC 1, 2, 6 | Migration: existing classifications, records, absent bill category, downgrade | Preserve existing rows; fail safely if bill category absent; downgrade retains classification rows | As expected on SQLite | Passed | `test_notes_migration_preserves_existing_data_and_classifications`, `test_notes_migration_requires_a_flagged_bill_category` |
 | ENC-T07 | AC 1, 2, 6 | PostgreSQL migration: pre-existing classifications and expense; 50/51 character storage | Preserve existing rows; accept 50 and reject 51 characters | As expected in isolated schema; transaction rollback verified | Passed | Rollback-only PostgreSQL migration check |
 | ENC-T08 | AC 3, 4 | UI: note-only draft during month change | Warn before discarding unsaved note | As expected in mocked UI | Passed | `ledger-page.spec.ts` |
-| ENC-T09 | Regression | PostgreSQL concurrent payments and bill listing | Existing concurrency behavior remains safe | Two PostgreSQL-only tests skipped; no dedicated test database configured | Not run | Backend regression suite |
-| ENC-T10 | AC 1-7 | Live browser / migrated user database | Complete end-to-end feature flow | Not executed; user database not migrated | Not run | None |
+| ENC-T09 | Regression | PostgreSQL concurrent payments and bill listing | Existing concurrency behavior remains safe | Both concurrency tests passed against an isolated PostgreSQL database | Passed | Targeted PostgreSQL run |
+| ENC-T10 | AC 1-6 | Live database migration / live browser | Preserve existing data; offer classifications and note fields | Migration completed, existing rows unchanged, classifications and note fields displayed | Passed | Read-only comparison before and after migration; live browser checks |
+| ENC-T11 | AC 3-5, 7 | Browser with isolated PostgreSQL: create expense and bill notes, reject 51 characters, pay bill | Notes appear; invalid input rejected; bill note copied to paid expense | As expected; isolated test database removed | Passed | Browser workflow and isolated database query |
