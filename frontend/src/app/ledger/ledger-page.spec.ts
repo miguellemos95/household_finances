@@ -30,6 +30,7 @@ const BEAUTY_EXPENSE: Expense = {
   amount: '12.36',
   category: { id: 3, name: 'Beauty' },
   subcategory: { id: 6, name: 'Hair' },
+  note: null,
 };
 
 const DATABASE_UNAVAILABLE = {
@@ -374,6 +375,7 @@ describe('LedgerPage', () => {
         default_amount: '45.00',
         category: { id: 1, name: 'Bills' },
         subcategory: null,
+        note: null,
       },
       due_date: '2025-11-20',
       amount: '45.00',
@@ -458,6 +460,7 @@ describe('LedgerPage', () => {
       amount: '12.36',
       category_id: 3,
       subcategory_id: 6,
+      note: null,
     });
     request.flush({ ...BEAUTY_EXPENSE, id: 8, transaction_date: '2025-11-10' });
     flushLedger('2025-11', summary({ total_expenses: '24.72', balance: '4028.78' }));
@@ -465,6 +468,48 @@ describe('LedgerPage', () => {
     expect(page.textContent).toContain('Expense recorded.');
     expect(page.textContent).toContain('€24.72');
     expect(element<HTMLInputElement>('#expense-amount').value).toBe('');
+  });
+
+  it('saves and shows an expense note, rejecting more than 50 characters', () => {
+    const categories = [...CATEGORIES, {
+      id: 7, name: 'Other', is_bill_category: false, subcategories: [],
+    }];
+    flushLedger('2025-11', summary(), [], [], categories);
+    type('#expense-amount', '12.00');
+    choose('#expense-category', 3);
+    type('#expense-note', 'x'.repeat(51));
+    submitFormOf('#expense-amount');
+    http.expectNone(`${api}/expenses`);
+    expect(page.textContent).toContain('Note must be 50 characters or fewer.');
+
+    const note = '\u{1F427}'.repeat(50);
+    type('#expense-note', note);
+    submitFormOf('#expense-amount');
+    const request = http.expectOne(`${api}/expenses`);
+    expect(request.request.body.note).toBe(note);
+    const expense = {
+      ...BEAUTY_EXPENSE, category: { id: 7, name: 'Other' }, subcategory: null, note,
+    };
+    request.flush(expense);
+    flushLedger('2025-11', summary(), [expense], [], categories);
+    expect(page.textContent).toContain(note);
+    expect(element<HTMLInputElement>('#expense-note').value).toBe('');
+  });
+
+  it.each([
+    ['Expenses', 'Add expense', '#expense-note'],
+    ['Bills', 'Add bill', '#bill-note'],
+  ])('warns before navigation when only the %s note has changed', (tab, button, selector) => {
+    flushLedger();
+    clickButton(tab);
+    clickButton(button);
+    type(selector, 'A reminder');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    clickButton('Next');
+    expect(confirm).toHaveBeenCalled();
+    expect(element<HTMLInputElement>(selector).value).toBe('A reminder');
+    http.expectNone(`${api}/summary?month=2025-12`);
+    confirm.mockRestore();
   });
 
   it('disables expense entry while its save is in flight', () => {
@@ -705,6 +750,7 @@ describe('LedgerPage', () => {
       amount: '45.00',
       category_id: 1,
       subcategory_id: 1,
+      note: null,
     });
 
     request.flush({
@@ -724,6 +770,41 @@ describe('LedgerPage', () => {
     expect(confirm).not.toHaveBeenCalled();
     flushLedger('2025-12', summary({ month: '2025-12' }), []);
     confirm.mockRestore();
+  });
+
+  it('saves and shows a building bill note, rejecting more than 50 characters', () => {
+    const categories = CATEGORIES.map((category) =>
+      category.is_bill_category
+        ? { ...category, subcategories: [...category.subcategories, { id: 15, name: 'Building Administration' }] }
+        : category,
+    );
+    flushLedger('2025-11', summary(), [], [], categories);
+    type('#bill-due-date', '2025-11-20');
+    type('#bill-amount', '45.00');
+    choose('#bill-subcategory', 6);
+    type('#bill-note', 'x'.repeat(51));
+    submitFormOf('#bill-amount');
+    http.expectNone(`${api}/bills`);
+    expect(page.textContent).toContain('Note must be 50 characters or fewer.');
+
+    type('#bill-note', 'Building maintenance');
+    submitFormOf('#bill-amount');
+    const request = http.expectOne(`${api}/bills`);
+    expect(request.request.body.subcategory_id).toBe(15);
+    expect(request.request.body.note).toBe('Building maintenance');
+    const bill: BillOccurrence = {
+      id: 9,
+      bill: {
+        id: 2, recurrence: 'one_off', first_due_date: '2025-11-20', due_day: null,
+        default_amount: '45.00', category: { id: 1, name: 'Bills' },
+        subcategory: { id: 15, name: 'Building Administration' }, note: 'Building maintenance',
+      },
+      due_date: '2025-11-20', amount: '45.00', status: 'pending', paid_amount: null, paid_date: null,
+    };
+    request.flush(bill.bill);
+    flushLedger('2025-11', summary(), [], [bill], categories);
+    expect(page.textContent).toContain('Building maintenance');
+    expect(element<HTMLInputElement>('#bill-note').value).toBe('');
   });
 
   it('keeps a failed bill edit and its error visible in Bills', () => {
@@ -806,6 +887,7 @@ describe('LedgerPage', () => {
         default_amount: '45.00',
         category: { id: 1, name: 'Bills' },
         subcategory: null,
+        note: null,
       },
       due_date: '2025-11-20',
       amount: '45.00',
@@ -843,6 +925,7 @@ describe('LedgerPage', () => {
         default_amount: '45.00',
         category: { id: 1, name: 'Bills' },
         subcategory: null,
+        note: null,
       },
       due_date: '2025-11-10',
       amount: '45.00',

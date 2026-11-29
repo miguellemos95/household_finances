@@ -90,6 +90,7 @@ def record_expense(session: Session, entry: ExpenseCreate, today: date) -> Expen
         amount=entry.amount,
         category=category,
         subcategory=subcategory,
+        note=entry.note,
     )
     session.add(expense)
     commit(session)
@@ -256,6 +257,7 @@ def create_bill(
         default_amount=entry.amount,
         category=category,
         subcategory=subcategory,
+        note=entry.note,
     )
     first_occurrence = BillOccurrence(
         due_date=entry.due_date,
@@ -381,6 +383,7 @@ def pay_bill_occurrence(
         amount=paid_amount,
         category=occurrence.bill.category,
         subcategory=occurrence.bill.subcategory,
+        note=occurrence.bill.note,
     )
     session.add(expense)
     session.flush()

@@ -3,6 +3,8 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 
+export const NOTE_MAX_LENGTH = 50;
+
 export interface NamedReference {
   id: number;
   name: string;
@@ -19,6 +21,7 @@ export interface Expense {
   amount: string;
   category: NamedReference;
   subcategory: NamedReference | null;
+  note: string | null;
 }
 
 export interface NewExpense {
@@ -26,6 +29,7 @@ export interface NewExpense {
   amount: string;
   category_id: number;
   subcategory_id: number | null;
+  note: string | null;
 }
 
 export interface MemberIncome {
@@ -66,6 +70,7 @@ export interface Bill {
   default_amount: string;
   category: NamedReference;
   subcategory: NamedReference | null;
+  note: string | null;
 }
 
 export interface BillOccurrence {
@@ -84,6 +89,7 @@ export interface NewBill {
   amount: string;
   category_id: number;
   subcategory_id: number;
+  note: string | null;
 }
 
 @Injectable({ providedIn: 'root' })

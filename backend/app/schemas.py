@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.models import AMOUNT_PRECISION, AMOUNT_SCALE, NAME_LENGTH
+from app.models import AMOUNT_PRECISION, AMOUNT_SCALE, NAME_LENGTH, NOTE_LENGTH
 from app.months import Month
 
 MAX_ENTITY_ID = 2_147_483_647
@@ -18,6 +18,7 @@ MemberName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_LENGTH),
 ]
+Note = Annotated[str, StringConstraints(max_length=NOTE_LENGTH, pattern=r"^[^\x00]*$")]
 
 
 class ReadModel(BaseModel):
@@ -47,6 +48,7 @@ class ExpenseCreate(BaseModel):
     amount: Amount
     category_id: EntityId
     subcategory_id: EntityId | None = None
+    note: Note | None = None
 
 
 class ExpenseRead(ReadModel):
@@ -55,6 +57,7 @@ class ExpenseRead(ReadModel):
     amount: Decimal
     category: NamedReference
     subcategory: NamedReference | None
+    note: str | None
 
 
 class IncomeCreate(BaseModel):
@@ -104,6 +107,7 @@ class BillCreate(BaseModel):
     amount: Amount
     category_id: EntityId
     subcategory_id: EntityId
+    note: Note | None = None
 
 
 class BillRead(ReadModel):
@@ -114,6 +118,7 @@ class BillRead(ReadModel):
     default_amount: Decimal
     category: NamedReference
     subcategory: NamedReference | None
+    note: str | None
 
 
 class BillOccurrenceRead(ReadModel):

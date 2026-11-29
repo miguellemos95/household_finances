@@ -5,6 +5,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, Index, Numeric, String, Uniq
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 NAME_LENGTH = 50
+NOTE_LENGTH = 50
 AMOUNT_PRECISION = 12
 AMOUNT_SCALE = 2
 
@@ -54,13 +55,17 @@ class Subcategory(Base):
 
 class Expense(Base):
     __tablename__ = "expenses"
-    __table_args__ = (CheckConstraint("amount > 0", name="ck_expenses_amount_positive"),)
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_expenses_amount_positive"),
+        CheckConstraint("length(note) <= 50", name="ck_expenses_note_length"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     transaction_date: Mapped[date] = mapped_column(index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(AMOUNT_PRECISION, AMOUNT_SCALE))
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
     subcategory_id: Mapped[int | None] = mapped_column(ForeignKey("subcategories.id"))
+    note: Mapped[str | None] = mapped_column(String(NOTE_LENGTH))
     category: Mapped[Category] = relationship()
     subcategory: Mapped[Subcategory | None] = relationship()
 
@@ -100,6 +105,7 @@ class Bill(Base):
             name="ck_bills_recurrence",
         ),
         CheckConstraint("default_amount > 0", name="ck_bills_amount_positive"),
+        CheckConstraint("length(note) <= 50", name="ck_bills_note_length"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -111,6 +117,7 @@ class Bill(Base):
     )
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
     subcategory_id: Mapped[int | None] = mapped_column(ForeignKey("subcategories.id"))
+    note: Mapped[str | None] = mapped_column(String(NOTE_LENGTH))
     category: Mapped[Category] = relationship()
     subcategory: Mapped[Subcategory | None] = relationship()
     occurrences: Mapped[list["BillOccurrence"]] = relationship(
