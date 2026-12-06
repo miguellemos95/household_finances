@@ -79,6 +79,17 @@ button {
   color: #2c473d;
 }
 
+.button-danger {
+  border-color: #a13d30;
+  background: #a13d30;
+  color: #fff;
+}
+
+.button-danger:hover:not(:disabled) {
+  border-color: #842f25;
+  background: #842f25;
+}
+
 input:focus-visible,
 select:focus-visible,
 button:focus-visible {

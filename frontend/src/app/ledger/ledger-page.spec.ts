@@ -1202,6 +1202,9 @@ describe('LedgerPage', () => {
   it('cancels confirmed expense deletion and deletes only after confirmation', () => {
     flushLedger();
     clickButton('Expenses');
+    expect(element<HTMLButtonElement>('.expense-actions .button-danger').textContent?.trim()).toBe(
+      'Delete',
+    );
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     clickButton('Delete');
     expect(confirm).toHaveBeenCalledOnce();
@@ -1245,6 +1248,9 @@ describe('LedgerPage', () => {
     };
     flushLedger('2025-11', summary(), [BEAUTY_EXPENSE], [bill]);
     clickButton('Bills');
+    expect(element<HTMLButtonElement>('.bill-card-actions .button-danger').textContent?.trim()).toBe(
+      'Delete',
+    );
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     clickButton('Delete');
     expect(confirm).toHaveBeenCalledOnce();
