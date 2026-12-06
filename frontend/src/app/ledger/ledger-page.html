@@ -116,6 +116,9 @@
           <h2 id="bills-title">Bills</h2>
           <button type="button" class="button" (click)="openDialog('bill')">Add bill</button>
         </div>
+        @if (month() > today.slice(0, 7)) {
+          <p>Additional recurring bill occurrences are created when their month begins. Only saved occurrences are shown.</p>
+        }
         @if (billSaved()) {
           <p class="notice notice-success" role="status">Bill saved or marked paid.</p>
         }

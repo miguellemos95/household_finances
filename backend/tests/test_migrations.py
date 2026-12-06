@@ -35,6 +35,40 @@ def test_clean_database_is_migrated_to_the_latest_revision(
     } <= tables
 
 
+def test_bill_materialization_migration_preserves_existing_bills(
+    tmp_path, monkeypatch, alembic_config: Config
+) -> None:
+    database_url = f"sqlite+pysqlite:///{(tmp_path / 'materialization.db').as_posix()}"
+    monkeypatch.setenv("APP_DATABASE_URL", database_url)
+    command.upgrade(alembic_config, "0009_change_history")
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        category_id = connection.exec_driver_sql(
+            "SELECT id FROM categories WHERE is_bill_category"
+        ).scalar_one()
+        subcategory_id = connection.exec_driver_sql(
+            "SELECT id FROM subcategories WHERE category_id = ? LIMIT 1", (category_id,)
+        ).scalar_one()
+        bill_id = connection.exec_driver_sql(
+            "INSERT INTO bills "
+            "(recurrence, first_due_date, due_day, default_amount, category_id, subcategory_id) "
+            "VALUES ('monthly', '2025-01-10', 10, 40.00, ?, ?) RETURNING id",
+            (category_id, subcategory_id),
+        ).scalar_one()
+    command.upgrade(alembic_config, "head")
+    with engine.connect() as connection:
+        row = connection.exec_driver_sql(
+            "SELECT first_due_date, materialized_through FROM bills WHERE id = ?", (bill_id,)
+        ).one()
+        assert row == ("2025-01-10", None)
+    command.downgrade(alembic_config, "0009_change_history")
+    with engine.connect() as connection:
+        assert "materialized_through" not in {
+            column["name"] for column in inspect(connection).get_columns("bills")
+        }
+    engine.dispose()
+
+
 def test_soft_deletion_migration_preserves_rows(
     tmp_path, monkeypatch, alembic_config: Config
 ) -> None:

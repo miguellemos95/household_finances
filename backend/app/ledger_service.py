@@ -407,12 +407,11 @@ def create_bill(
     bill.occurrences.append(first_occurrence)
     session.add(bill)
     session.flush()
-    materialize_monthly_occurrences(
-        session,
-        today,
-        commit_changes=False,
-        catch_up=True,
-    )
+    if bill.recurrence == "monthly" and bill.first_due_date <= month_bounds(today)[1]:
+        _add_missing_occurrences(
+            session, bill, bill.first_due_date.replace(day=1), today, [first_occurrence]
+        )
+        bill.materialized_through = today.replace(day=1)
     history_service.record(
         session,
         action="created",
@@ -471,6 +470,8 @@ def update_bill(
     ).all()
 
     was_monthly = bill.recurrence == "monthly"
+    if bill.recurrence != entry.recurrence or bill.first_due_date != entry.due_date:
+        bill.materialized_through = None
     bill.recurrence = entry.recurrence
     bill.first_due_date = entry.due_date
     bill.due_day = entry.due_date.day if entry.recurrence == "monthly" else None
@@ -595,95 +596,96 @@ def list_bill_occurrences(
     return [_bill_occurrence_read(occurrence, today) for occurrence in occurrences]
 
 
-def materialize_monthly_occurrences(
+def _add_missing_occurrences(
     session: Session,
-    today: date,
-    *,
-    commit_changes: bool = True,
-    catch_up: bool = False,
+    bill: Bill,
+    start: date,
+    end: date,
+    existing: Sequence[BillOccurrence],
 ) -> int:
-    current_month = today.replace(day=1)
-    next_month = _next_month(current_month)
-    catch_up_end = current_month
-    materialization_end = catch_up_end if catch_up else next_month
+    occupied_dates = {occurrence.due_date for occurrence in existing}
+    occupied_dates.update(
+        occurrence.original_due_date
+        for occurrence in existing
+        if occurrence.original_due_date is not None
+    )
+    paid_months = {
+        _scheduled_month(occurrence) for occurrence in existing if occurrence.status == "paid"
+    }
+    count = 0
+    cursor = start.replace(day=1)
+    last_month = end.replace(day=1)
+    while cursor <= last_month:
+        due_date = _due_date_for_month(cursor.year, cursor.month, bill.due_day)
+        if (
+            due_date >= bill.first_due_date
+            and due_date not in occupied_dates
+            and cursor not in paid_months
+        ):
+            session.add(
+                BillOccurrence(
+                    bill=bill,
+                    due_date=due_date,
+                    amount=bill.default_amount,
+                    status="pending",
+                    category_id=bill.category_id,
+                    subcategory_id=bill.subcategory_id,
+                    note=bill.note,
+                )
+            )
+            count += 1
+        if cursor == last_month:
+            break
+        cursor = _next_month(cursor)
+    return count
 
+
+def materialize_monthly_occurrences(session: Session, today: date) -> int:
+    current_month = today.replace(day=1)
     bills = session.scalars(
         select(Bill)
-        .where(Bill.deleted_at.is_(None), Bill.recurrence == "monthly")
-        .options(joinedload(Bill.category), joinedload(Bill.subcategory))
+        .where(
+            Bill.deleted_at.is_(None),
+            Bill.recurrence == "monthly",
+            Bill.first_due_date <= month_bounds(current_month)[1],
+            (Bill.materialized_through.is_(None))
+            | (Bill.materialized_through < current_month),
+        )
         .order_by(Bill.id)
+        .with_for_update(of=Bill)
     ).all()
     if not bills:
         return 0
 
-    bill_ids = [bill.id for bill in bills]
-    earliest_range = (
-        min(bill.first_due_date for bill in bills).replace(day=1)
-        if catch_up
-        else current_month
-    )
+    start_by_bill = {
+        bill.id: (
+            _next_month(bill.materialized_through)
+            if bill.materialized_through is not None
+            else bill.first_due_date.replace(day=1)
+        )
+        for bill in bills
+    }
+    first_month = min(start_by_bill.values())
+    last_day = month_bounds(current_month)[1]
+    existing_by_bill: dict[int, list[BillOccurrence]] = {bill.id: [] for bill in bills}
     existing = session.scalars(
         select(BillOccurrence).where(
-            BillOccurrence.bill_id.in_(bill_ids),
-            (
-                BillOccurrence.due_date.between(
-                    earliest_range,
-                    month_bounds(materialization_end)[1],
-                )
-                | BillOccurrence.original_due_date.between(
-                    earliest_range,
-                    month_bounds(materialization_end)[1],
-                )
-            ),
+            BillOccurrence.bill_id.in_(existing_by_bill),
+            BillOccurrence.due_date.between(first_month, last_day)
+            | BillOccurrence.original_due_date.between(first_month, last_day),
         )
-    ).all()
-    occupied = {
-        (occurrence.bill_id, scheduled_date)
-        for occurrence in existing
-        for scheduled_date in (
-            occurrence.original_due_date or occurrence.due_date,
-        )
-    }
+    )
+    for occurrence in existing:
+        existing_by_bill[occurrence.bill_id].append(occurrence)
 
-    additions = []
+    count = 0
     for bill in bills:
-        cursor = (
-            bill.first_due_date.replace(day=1)
-            if catch_up
-            else current_month
+        count += _add_missing_occurrences(
+            session, bill, start_by_bill[bill.id], current_month, existing_by_bill[bill.id]
         )
-        while cursor <= materialization_end:
-            due_date = _due_date_for_month(
-                cursor.year,
-                cursor.month,
-                bill.due_day,
-            )
-            if (bill.id, due_date) not in occupied:
-                additions.append(
-                    BillOccurrence(
-                        bill=bill,
-                        due_date=due_date,
-                        amount=bill.default_amount,
-                        status="pending",
-                        category=bill.category,
-                        subcategory=bill.subcategory,
-                        note=bill.note,
-                    )
-                )
-                occupied.add((bill.id, due_date))
-            if cursor == materialization_end:
-                break
-            cursor = _next_month(cursor)
-
-    if not additions:
-        return 0
-    session.add_all(additions)
-    if commit_changes:
-        try:
-            commit(session)
-        except IntegrityError:
-            return 0
-    return len(additions)
+        bill.materialized_through = current_month
+    commit(session)
+    return count
 
 
 def _bill_occurrence_read(occurrence: BillOccurrence, today: date) -> BillOccurrenceRead:

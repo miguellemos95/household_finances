@@ -1474,15 +1474,19 @@ def test_concurrent_bill_listing_is_read_only(api: Api, ledger_app: FastAPI) -> 
         "amount": "40.00", **category_reference(api, "Bills", "Water"),
     }).status_code == 201
     with Session(ledger_app.state.database_engine) as session:
-        assert materialize_monthly_occurrences(session, date(2025, 12, 15)) == 1
+        assert materialize_monthly_occurrences(session, date(2025, 12, 15)) == 0
         assert materialize_monthly_occurrences(session, date(2025, 12, 15)) == 0
 
     start = Barrier(2, timeout=10)
     statements: list[str] = []
+    commits: list[bool] = []
 
     def record_statement(conn, cursor, statement, parameters, context, executemany):
         sql = statement.lower()
         statements.append(sql)
+
+    def record_commit(conn):
+        commits.append(True)
 
     def list_bills():
         start.wait()
@@ -1490,12 +1494,16 @@ def test_concurrent_bill_listing_is_read_only(api: Api, ledger_app: FastAPI) -> 
 
     engine = ledger_app.state.database_engine
     event.listen(engine, "before_cursor_execute", record_statement)
+    event.listen(engine, "commit", record_commit)
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses = list(pool.map(lambda _: list_bills(), range(2)))
     finally:
         event.remove(engine, "before_cursor_execute", record_statement)
+        event.remove(engine, "commit", record_commit)
     assert [response.status_code for response in responses] == [200, 200]
+    assert not commits
+    assert len(statements) == 2
     assert all(
         not statement.lstrip().startswith(("insert", "update", "delete"))
         and "for update" not in statement
