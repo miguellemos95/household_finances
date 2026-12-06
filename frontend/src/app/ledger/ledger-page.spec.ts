@@ -111,7 +111,7 @@ describe('LedgerPage', () => {
     http.expectOne(`${api}/summary?month=${month}`).flush(monthSummary);
     http.expectOne(`${api}/expenses?month=${month}`).flush(expenses);
     http.expectOne(`${api}/bills?month=${month}`).flush(bills);
-    http.expectOne(`${api}/history`).flush([]);
+    http.expectOne(`${api}/history?limit=10`).flush({ items: [], next_cursor: null });
     fixture.detectChanges();
   }
 
@@ -440,7 +440,7 @@ describe('LedgerPage', () => {
   });
 
   it('should report a failed load, hide stale figures and retry on request', () => {
-    http.expectOne(`${api}/history`).flush([]);
+    http.expectOne(`${api}/history?limit=10`).flush({ items: [], next_cursor: null });
     http.expectOne(`${api}/categories`).flush(CATEGORIES);
     http.expectOne(`${api}/summary?month=2025-11`).error(new ProgressEvent('error'));
     expect(http.expectOne(`${api}/expenses?month=2025-11`).cancelled).toBe(true);

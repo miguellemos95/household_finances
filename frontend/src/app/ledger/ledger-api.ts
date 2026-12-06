@@ -147,6 +147,11 @@ export interface HistoryEvent {
   linked_entity_id: number | null;
 }
 
+export interface HistoryPage {
+  items: HistoryEvent[];
+  next_cursor: number | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class LedgerApi {
   private readonly http = inject(HttpClient);
@@ -231,7 +236,7 @@ export class LedgerApi {
     });
   }
 
-  getHistory(): Observable<HistoryEvent[]> {
-    return this.http.get<HistoryEvent[]>(`${this.baseUrl}/history`);
+  getHistory(): Observable<HistoryPage> {
+    return this.http.get<HistoryPage>(`${this.baseUrl}/history?limit=10`);
   }
 }

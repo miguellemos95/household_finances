@@ -2,7 +2,7 @@
 
 ## Status
 
-Issue [#32](https://github.com/miguellemos95/household_finances/issues/32) is closed: PR [#36](https://github.com/miguellemos95/household_finances/pull/36) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue #34 is assigned to a separate coding session. Issues #33 and #35 have design-approval gates before implementation.
+Issue [#32](https://github.com/miguellemos95/household_finances/issues/32) is closed: PR [#36](https://github.com/miguellemos95/household_finances/pull/36) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue #33 implementation is complete and ready for PR after the user approved the cursor contract. Issue #34 is assigned to a separate coding session. Issue #35 requires design approval.
 
 ## Objective
 
@@ -35,6 +35,18 @@ Atomicity is per transaction, not automatically per entire HTTP request. A servi
 - For #35, agree on service module boundaries before restructuring.
 - For #34, use the existing session transaction and history service; no broader architecture change is needed.
 
+## Issue #33 approved pagination design
+
+Issue #33 uses keyset/cursor pagination on the composite history order `(occurred_at DESC, id DESC)`.
+
+- Request parameters: `limit` (default `10`, minimum `1`, maximum `25`) and optional `cursor`.
+- `cursor` is the ID of the last event from the previous page. The service resolves that event and uses a composite keyset predicate.
+- Response: `{ "items": [...history events...], "next_cursor": 123 | null }`.
+- The next cursor is the last event ID only when an additional row exists.
+- The contract is intentionally breaking: clients must consume the envelope rather than the former array.
+- Invalid limits, invalid cursor IDs, and unknown cursor IDs receive FastAPI HTTP 422 validation/error responses.
+- API documentation is generated from the FastAPI query and response models.
+
 ## Issue #32 closure verification
 
 The merge commit `d90b2fb698e038aacd2c2a038d912faa63116060` is reachable from `origin/master`. GitHub automatically closed #32 when PR #36 merged. Verification below uses the recorded pre-merge runs on the same implementation; the last pre-merge commit changed only the documentation status.
@@ -62,6 +74,7 @@ The merge commit `d90b2fb698e038aacd2c2a038d912faa63116060` is reachable from `o
 | #32 | Full backend regression (`python -m pytest --tb=short`) | Existing behavior and migrations remain covered | SQLite: 151 passed, 3 PostgreSQL-only tests skipped. PostgreSQL: 154 passed. | Passed |
 | #32 | Future-month notice and frontend regression | Explain that only saved future bill occurrences are shown; frontend regression passes | Initial suite failed on unflushed `/history` requests in the base fixture. After correcting the fixture, `npm test -- --watch=false` passed: 74 tests. | Passed after fixture fix |
 | #32 | Frontend production build | Build succeeds | `npm run build` passed with a pre-existing SCSS budget warning | Passed with warning |
-| #33 | First/next/empty page and invalid pagination inputs | Bounded, stable pages; standard validation error | Not run; contract pending | Not run |
+| #33 | First/next/empty page, stable ordering, maximum size and invalid pagination inputs | Bounded 10-row default/25-row maximum; stable keyset continuation; 422 validation for invalid inputs; empty envelope | Focused history tests passed: 4 passed | Passed |
+| #33 | Full backend and frontend regressions | Existing API behavior and UI tests remain covered | Backend: 153 passed, 3 PostgreSQL-only skipped. Frontend: 74 passed. Production build passed with existing SCSS budget warning. | Passed with skips/warning |
 | #35 | Backend regression after service-only refactor | Existing API behavior and error handling are unchanged | Not run; design pending | Not run |
 | Audit baseline | `python -m pytest` from `household_finances/backend` | Existing backend suite passes; PostgreSQL-only concurrency cases require PostgreSQL | 139 passed, 3 skipped (PostgreSQL-only concurrency tests) on 2026-12-06 | Passed with skips |
