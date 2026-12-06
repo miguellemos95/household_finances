@@ -1,17 +1,17 @@
 <form class="expense-form" [formGroup]="form" (ngSubmit)="submit()" novalidate>
   <fieldset [disabled]="saving()">
     <div class="field">
-      <label for="expense-date">Date</label>
-      <input id="expense-date" type="date" formControlName="transactionDate" [max]="today" />
+      <label [for]="expense() ? 'edit-expense-date' : 'expense-date'">Date</label>
+      <input [id]="expense() ? 'edit-expense-date' : 'expense-date'" type="date" formControlName="transactionDate" [max]="today" />
       @if (showError(form.controls.transactionDate)) {
         <p class="field-error">Enter a date that is not in the future.</p>
       }
     </div>
 
     <div class="field">
-      <label for="expense-amount">Amount (EUR)</label>
+      <label [for]="expense() ? 'edit-expense-amount' : 'expense-amount'">Amount (EUR)</label>
       <input
-        id="expense-amount"
+        [id]="expense() ? 'edit-expense-amount' : 'expense-amount'"
         type="text"
         inputmode="decimal"
         autocomplete="off"
@@ -24,9 +24,9 @@
     </div>
 
     <div class="field">
-      <label for="expense-category">Category</label>
+      <label [for]="expense() ? 'edit-expense-category' : 'expense-category'">Category</label>
       <select
-        id="expense-category"
+        [id]="expense() ? 'edit-expense-category' : 'expense-category'"
         formControlName="categoryId"
         (change)="selectCategory()"
       >
@@ -42,8 +42,8 @@
 
     @if (subcategories().length > 0) {
       <div class="field">
-        <label for="expense-subcategory">Subcategory</label>
-        <select id="expense-subcategory" formControlName="subcategoryId">
+        <label [for]="expense() ? 'edit-expense-subcategory' : 'expense-subcategory'">Subcategory</label>
+        <select [id]="expense() ? 'edit-expense-subcategory' : 'expense-subcategory'" formControlName="subcategoryId">
           <option [ngValue]="null">Choose a subcategory</option>
           @for (subcategory of subcategories(); track subcategory.id) {
             <option [ngValue]="subcategory.id">{{ subcategory.name }}</option>
@@ -56,14 +56,16 @@
     }
 
     <div class="field">
-      <label for="expense-note">Note (optional, up to 50 characters)</label>
-      <input id="expense-note" type="text" formControlName="note" />
+      <label [for]="expense() ? 'edit-expense-note' : 'expense-note'">Note (optional, up to 50 characters)</label>
+      <input [id]="expense() ? 'edit-expense-note' : 'expense-note'" type="text" formControlName="note" />
       @if (showError(form.controls.note)) {
         <p class="field-error">Note must be 50 characters or fewer.</p>
       }
     </div>
 
-    <button type="submit" class="button" [disabled]="saving()">Add expense</button>
+    <button type="submit" class="button" [disabled]="saving()">
+      {{ expense() ? 'Save changes' : 'Add expense' }}
+    </button>
 
     @if (failure(); as message) {
       <p class="notice notice-error" role="alert">{{ message }}</p>

@@ -60,6 +60,14 @@ class ExpenseRead(ReadModel):
     note: str | None
 
 
+class ExpenseUpdate(BaseModel):
+    transaction_date: date
+    amount: Amount
+    category_id: EntityId
+    subcategory_id: EntityId | None = None
+    note: Note | None = None
+
+
 class IncomeCreate(BaseModel):
     member_id: EntityId
     month: Month
@@ -121,6 +129,14 @@ class BillRead(ReadModel):
     note: str | None
 
 
+class BillUpdate(BaseModel):
+    recurrence: str
+    due_date: date
+    amount: Amount
+    subcategory_id: EntityId
+    note: Note | None = None
+
+
 class BillOccurrenceRead(ReadModel):
     id: int
     bill: BillRead
@@ -129,6 +145,9 @@ class BillOccurrenceRead(ReadModel):
     status: str
     paid_amount: Decimal | None
     paid_date: date | None
+    category: NamedReference
+    subcategory: NamedReference | None
+    note: str | None
 
 
 class BillOccurrenceAmount(BaseModel):
@@ -138,3 +157,10 @@ class BillOccurrenceAmount(BaseModel):
 class BillPay(BaseModel):
     paid_amount: Amount
     paid_date: date
+
+
+class PaidBillOccurrenceUpdate(BaseModel):
+    due_date: date
+    paid_date: date
+    amount: Amount
+    note: Note | None = None

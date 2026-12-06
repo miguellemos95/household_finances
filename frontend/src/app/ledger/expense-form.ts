@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, output, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
   AbstractControl,
@@ -28,6 +28,8 @@ const noteLength: ValidatorFn = (control) =>
 export class ExpenseForm {
   readonly categories = input.required<Category[]>();
   readonly recorded = output<Expense>();
+  readonly edited = output<Expense>();
+  readonly expense = input<Expense | null>(null);
 
   private readonly api = inject(LedgerApi);
 
@@ -56,6 +58,26 @@ export class ExpenseForm {
   );
   protected readonly saving = signal(false);
   protected readonly failure = signal<string | null>(null);
+
+  constructor() {
+    effect(() => {
+      const expense = this.expense();
+      if (!expense) return;
+      this.form.reset({
+        transactionDate: expense.transaction_date,
+        amount: expense.amount,
+        categoryId: expense.category.id,
+        subcategoryId: expense.subcategory?.id ?? null,
+        note: expense.note ?? '',
+      });
+      const category = this.categories().find((item) => item.id === expense.category.id);
+      this.form.controls.subcategoryId.setValidators(
+        category?.subcategories.length ? Validators.required : null,
+      );
+      this.form.controls.subcategoryId.updateValueAndValidity();
+      this.savedValues = this.form.getRawValue();
+    });
+  }
 
   hasUnsavedChanges(): boolean {
     const current = this.form.getRawValue();
@@ -107,19 +129,31 @@ export class ExpenseForm {
     }
 
     this.saving.set(true);
-    this.api
-      .recordExpense({
+    const request = this.expense()
+      ? this.api.updateExpense(this.expense()!.id, {
+          transaction_date: transactionDate,
+          amount: parsedAmount,
+          category_id: categoryId,
+          subcategory_id: subcategoryId,
+          note: note || null,
+        })
+      : this.api.recordExpense({
         transaction_date: transactionDate,
         amount: parsedAmount,
         category_id: categoryId,
         subcategory_id: subcategoryId,
         note: note || null,
-      })
+      });
+    request
       .pipe(finalize(() => this.saving.set(false)))
       .subscribe({
         next: (expense) => {
-          this.resetEntry();
-          this.recorded.emit(expense);
+          if (this.expense()) {
+            this.edited.emit(expense);
+          } else {
+            this.resetEntry();
+            this.recorded.emit(expense);
+          }
         },
         error: (error: unknown) =>
           this.failure.set(`The expense was not saved. ${describeApiError(error)}`),

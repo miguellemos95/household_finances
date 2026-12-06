@@ -24,6 +24,9 @@ from app.schemas import (
     BillOccurrenceAmount,
     BillOccurrenceRead,
     BillPay,
+    BillUpdate,
+    ExpenseUpdate,
+    PaidBillOccurrenceUpdate,
 )
 
 router = APIRouter(tags=["ledger"])
@@ -70,6 +73,16 @@ def read_expenses(month: MonthQuery, session: SessionDependency):
     return ledger_service.list_expenses(session, month)
 
 
+@router.patch("/expenses/{expense_id}", response_model=ExpenseRead)
+def update_expense(
+    expense_id: Annotated[int, Path(ge=1, le=MAX_ENTITY_ID)],
+    change: ExpenseUpdate,
+    session: SessionDependency,
+    today: Annotated[date, Depends(get_today)],
+):
+    return ledger_service.update_expense(session, expense_id, change, today)
+
+
 @router.post("/incomes", response_model=IncomeRead, status_code=201)
 def create_income(entry: IncomeCreate, session: SessionDependency):
     return ledger_service.record_income(session, entry)
@@ -102,6 +115,15 @@ def create_bill(entry: BillCreate, session: SessionDependency, today: Annotated[
     return ledger_service.create_bill(session, entry, today)
 
 
+@router.patch("/bills/{bill_id}", response_model=BillRead)
+def update_bill(
+    bill_id: Annotated[int, Path(ge=1, le=MAX_ENTITY_ID)],
+    change: BillUpdate,
+    session: SessionDependency,
+):
+    return ledger_service.update_bill(session, bill_id, change)
+
+
 @router.get("/bills", response_model=list[BillOccurrenceRead])
 def read_bills(month: MonthQuery, session: SessionDependency, today: Annotated[date, Depends(get_today)]):
     return ledger_service.list_bill_occurrences(session, month, today)
@@ -126,4 +148,22 @@ def pay_bill(
 ):
     return ledger_service.pay_bill_occurrence(
         session, occurrence_id, change.paid_amount, change.paid_date, today
+    )
+
+
+@router.patch("/bills/occurrences/{occurrence_id}", response_model=BillOccurrenceRead)
+def update_paid_bill(
+    occurrence_id: Annotated[int, Path(ge=1, le=MAX_ENTITY_ID)],
+    change: PaidBillOccurrenceUpdate,
+    session: SessionDependency,
+    today: Annotated[date, Depends(get_today)],
+):
+    return ledger_service.update_paid_bill_occurrence(
+        session,
+        occurrence_id,
+        change.due_date,
+        change.paid_date,
+        change.amount,
+        change.note,
+        today,
     )

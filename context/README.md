@@ -44,6 +44,8 @@ Feature-level requirements are tracked in [Personal Expense Tracking](personal-e
 | [Ledger UI organization](ledger-ui-organization.md) | Issue closed; PR #17 merged and verified | [#15](https://github.com/miguellemos95/household_finances/issues/15) |
 | [Expense and bill categorization](expense-bill-categorization.md) | Issue closed; PR #18 merged and verified | [#16](https://github.com/miguellemos95/household_finances/issues/16) |
 | [Expense notes and additional classifications](expense-notes-and-classifications.md) | PR #21 merged; issue #20 closed and verified | [#20](https://github.com/miguellemos95/household_finances/issues/20) |
+| [Expense and bill editing and deletion](expense-bill-editing-and-deletion.md) | Issue #23 in verification; #24 remains open | [#23](https://github.com/miguellemos95/household_finances/issues/23), [#24](https://github.com/miguellemos95/household_finances/issues/24) |
+| [Bill and expense change history](bill-expense-change-history.md) | Requirements and design approved; implementation not started | [#25](https://github.com/miguellemos95/household_finances/issues/25) |
 
 Each future feature/use-case document must capture:
 
@@ -89,7 +91,7 @@ The household glossary, domain model, data model, sequence diagrams, and selecte
 ## Clarification Backlog
 
 - Income is one amount per partner per month. Should income entries later have dates, and can either partner have multiple income sources?
-- Are financial records editable/deletable, and is a description/payee needed? Until decided, a mistaken entry cannot be corrected in the app.
+- Is a description/payee needed for financial records?
 - Should categories remain fixed or be user-configurable?
 - What account/access model and deployment environment are needed? Must hosting itself have zero cost?
 - What accessibility expectations apply?

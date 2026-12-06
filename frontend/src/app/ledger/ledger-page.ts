@@ -13,6 +13,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject, catchError, finalize, forkJoin, map, of, switchMap } from 'rxjs';
+import { parseAmount } from './amount';
 import { describeApiError } from './api-error';
 import { ExpenseForm } from './expense-form';
 import {
@@ -64,9 +65,12 @@ function sameAmount(first: string, second: string): boolean {
 export class LedgerPage implements OnInit {
   private readonly api = inject(LedgerApi);
   private readonly loads = new Subject<string>();
-  @ViewChild(ExpenseForm) private expenseForm?: ExpenseForm;
+  @ViewChild('expenseForm') private expenseForm?: ExpenseForm;
+  @ViewChild('expenseEditForm') private expenseEditForm?: ExpenseForm;
   @ViewChild('expenseDialog') private expenseDialog?: ElementRef<HTMLDialogElement>;
+  @ViewChild('expenseEditDialog') private expenseEditDialog?: ElementRef<HTMLDialogElement>;
   @ViewChild('billDialog') private billDialog?: ElementRef<HTMLDialogElement>;
+  @ViewChild('billEditDialog') private billEditDialog?: ElementRef<HTMLDialogElement>;
   @ViewChild('billCreateForm') private billCreateForm?: ElementRef<HTMLFormElement>;
   @ViewChildren(PartnerIncome) private partnerIncomes!: QueryList<PartnerIncome>;
   @ViewChild('billRecurrence') private billRecurrence?: ElementRef<HTMLSelectElement>;
@@ -102,6 +106,8 @@ export class LedgerPage implements OnInit {
   protected readonly budgetSaved = signal(false);
   protected readonly billError = signal<string | null>(null);
   protected readonly billSaved = signal(false);
+  protected readonly expenseEditing = signal<Expense | null>(null);
+  protected readonly billEditing = signal<BillOccurrence | null>(null);
   protected readonly billCategory = computed(() =>
     this.visibleLedger()?.categories.find((category) => category.is_bill_category),
   );
@@ -137,7 +143,8 @@ export class LedgerPage implements OnInit {
   @HostListener('window:beforeunload', ['$event'])
   protected beforeUnload(event: BeforeUnloadEvent): void {
     const expenseChanged =
-      this.expenseDialog?.nativeElement.open && this.expenseForm?.hasUnsavedChanges();
+      (this.expenseDialog?.nativeElement.open && this.expenseForm?.hasUnsavedChanges()) ||
+      (this.expenseEditDialog?.nativeElement.open && this.expenseEditForm?.hasUnsavedChanges());
     const billChanged = this.billDialog?.nativeElement.open && this.billDraftChanged();
     if (expenseChanged || billChanged) {
       event.preventDefault();
@@ -243,6 +250,7 @@ export class LedgerPage implements OnInit {
     if (!ledger) return false;
     if (
       this.expenseForm?.hasUnsavedChanges() ||
+      (this.expenseEditing() && this.expenseEditForm?.hasUnsavedChanges()) ||
       this.partnerIncomes.some((partner) => partner.hasUnsavedChanges())
     ) {
       return true;
@@ -307,7 +315,7 @@ export class LedgerPage implements OnInit {
     subcategory: HTMLSelectElement,
     note: HTMLInputElement,
   ): void {
-    const parsedAmount = amount.value.trim().replace(',', '.');
+    const parsedAmount = parseAmount(amount.value.replace(',', '.'));
     const category = this.billCategory();
     const subcategoryId = Number(subcategory.value);
     if (Array.from(note.value).length > NOTE_MAX_LENGTH) {
@@ -322,8 +330,7 @@ export class LedgerPage implements OnInit {
     }
     if (
       !dueDate.value ||
-      !/^\d+(?:\.\d{1,2})?$/.test(parsedAmount) ||
-      Number(parsedAmount) <= 0 ||
+      parsedAmount === null ||
       !this.billSubcategories().some((item) => item.id === subcategoryId)
     ) {
       this.billError.set('Enter a due date, an amount greater than 0 and a bill category.');
@@ -386,5 +393,103 @@ export class LedgerPage implements OnInit {
       },
       error: (error: unknown) => this.billError.set(describeApiError(error)),
     });
+  }
+
+  protected openExpenseEdit(expense: Expense): void {
+    this.expenseEditing.set(expense);
+    this.expenseEditDialog?.nativeElement.showModal();
+  }
+
+  protected closeExpenseEdit(): void {
+    if (this.expenseEditForm?.isSaving()) return;
+    this.expenseEditing.set(null);
+    this.expenseEditDialog?.nativeElement.close();
+  }
+
+  protected expenseEditIsSaving(): boolean {
+    return this.expenseEditForm?.isSaving() ?? false;
+  }
+
+  protected expenseEdited(expense: Expense): void {
+    this.expenseEditing.set(null);
+    this.expenseEditDialog?.nativeElement.close();
+    this.expenseSaved.set(true);
+    this.showExpenseMonth(expense);
+  }
+
+  protected openBillEdit(bill: BillOccurrence): void {
+    this.billEditing.set(bill);
+    this.billError.set(null);
+    this.billEditDialog?.nativeElement.showModal();
+  }
+
+  protected closeBillEdit(): void {
+    if (this.billSaving()) return;
+    this.billEditing.set(null);
+    this.billError.set(null);
+    this.billEditDialog?.nativeElement.close();
+  }
+
+  protected saveBillEdit(
+    recurrence: HTMLSelectElement,
+    dueDate: HTMLInputElement,
+    amount: HTMLInputElement,
+    subcategory: HTMLSelectElement,
+    note: HTMLInputElement,
+    paidDate: HTMLInputElement | null,
+  ): void {
+    const bill = this.billEditing();
+    if (!bill) return;
+    const parsedAmount = parseAmount(amount.value.replace(',', '.'));
+    const subcategoryId = Number(subcategory.value);
+    if (Array.from(note.value).length > NOTE_MAX_LENGTH) {
+      this.billError.set('Note must be 50 characters or fewer.');
+      return;
+    }
+    if (
+      !dueDate.value ||
+      parsedAmount === null ||
+      (bill.status !== 'paid' && !this.billSubcategories().some((item) => item.id === subcategoryId))
+    ) {
+      this.billError.set('Enter a due date, an amount greater than 0 and a bill subcategory.');
+      return;
+    }
+    this.billSaving.set(true);
+    if (bill.status === 'paid') {
+      this.api
+        .updatePaidBillOccurrence(bill.id, {
+          due_date: dueDate.value,
+          paid_date: paidDate?.value ?? bill.paid_date ?? this.today,
+          amount: parsedAmount,
+          note: note.value || null,
+        })
+        .pipe(finalize(() => this.billSaving.set(false)))
+        .subscribe({
+          next: () => this.finishBillEdit(),
+          error: (error: unknown) => this.billError.set(describeApiError(error)),
+        });
+      return;
+    }
+    this.api
+      .updateBill(bill.bill.id, {
+        recurrence: recurrence.value as 'one_off' | 'monthly',
+        due_date: dueDate.value,
+        amount: parsedAmount,
+        subcategory_id: subcategoryId,
+        note: note.value || null,
+      })
+      .pipe(finalize(() => this.billSaving.set(false)))
+      .subscribe({
+        next: () => this.finishBillEdit(),
+        error: (error: unknown) => this.billError.set(describeApiError(error)),
+      });
+  }
+
+  private finishBillEdit(): void {
+    this.billSaved.set(true);
+    this.billError.set(null);
+    this.billSaving.set(false);
+    this.closeBillEdit();
+    this.reload();
   }
 }
