@@ -2,7 +2,7 @@
 
 ## Status
 
-GitHub issues #32-#35 are registered. Issue #34 is assigned to a separate coding session. Issue #32 is in PR [#36](https://github.com/miguellemos95/household_finances/pull/36), awaiting user review. Issues #33 and #35 have design-approval gates before implementation.
+Issue [#32](https://github.com/miguellemos95/household_finances/issues/32) is closed: PR [#36](https://github.com/miguellemos95/household_finances/pull/36) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue #34 is assigned to a separate coding session. Issues #33 and #35 have design-approval gates before implementation.
 
 ## Objective
 
@@ -34,6 +34,18 @@ Atomicity is per transaction, not automatically per entire HTTP request. A servi
 - For #33, agree on page versus cursor pagination, default and maximum page size, response shape, and compatibility.
 - For #35, agree on service module boundaries before restructuring.
 - For #34, use the existing session transaction and history service; no broader architecture change is needed.
+
+## Issue #32 closure verification
+
+The merge commit `d90b2fb698e038aacd2c2a038d912faa63116060` is reachable from `origin/master`. GitHub automatically closed #32 when PR #36 merged. Verification below uses the recorded pre-merge runs on the same implementation; the last pre-merge commit changed only the documentation status.
+
+| Acceptance criterion | Evidence |
+| --- | --- |
+| GET performs no writes, write locks or commit | `test_concurrent_bill_listing_is_read_only` checks SQL and commits on SQLite and PostgreSQL. |
+| Occurrences use an agreed write lifecycle | The approved startup/midnight scheduler, bill creation catch-up and future-month behavior are documented above. |
+| Repeated/concurrent reads and generation avoid duplicates | `test_concurrent_bill_listing_is_read_only`, `test_future_start_and_catch_up_after_downtime`, and PostgreSQL `test_concurrent_scheduler_runs_are_serialized` passed. |
+| Query work does not grow per historical month on GET | The read-only GET test verifies one query per request. `test_scheduler_queries_do_not_grow_with_bill_history` checks the incremental write path. |
+| Pending, overdue, paid and deleted behavior | `test_one_off_bill_stays_unpaid_and_is_paid_once`, `test_overdue_bill_and_invalid_payment_are_reported`, and `test_delete_bill_hides_occurrences_but_keeps_generated_expense` passed in the full PostgreSQL regression. |
 
 ## Test and Error-Handling Table
 
