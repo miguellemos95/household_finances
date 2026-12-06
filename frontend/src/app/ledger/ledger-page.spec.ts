@@ -111,6 +111,7 @@ describe('LedgerPage', () => {
     http.expectOne(`${api}/summary?month=${month}`).flush(monthSummary);
     http.expectOne(`${api}/expenses?month=${month}`).flush(expenses);
     http.expectOne(`${api}/bills?month=${month}`).flush(bills);
+    http.expectOne(`${api}/history`).flush([]);
     fixture.detectChanges();
   }
 
@@ -429,7 +430,17 @@ describe('LedgerPage', () => {
     expect(page.textContent).toContain('No expenses recorded for December 2025.');
   });
 
+  it('explains that future recurring bills are not yet generated', () => {
+    flushLedger();
+    expect(page.textContent).not.toContain('Additional recurring bill occurrences');
+    clickButton('Next');
+    flushLedger('2025-12', summary({ month: '2025-12' }), []);
+    clickButton('Bills');
+    expect(page.textContent).toContain('Additional recurring bill occurrences are created when their month begins.');
+  });
+
   it('should report a failed load, hide stale figures and retry on request', () => {
+    http.expectOne(`${api}/history`).flush([]);
     http.expectOne(`${api}/categories`).flush(CATEGORIES);
     http.expectOne(`${api}/summary?month=2025-11`).error(new ProgressEvent('error'));
     expect(http.expectOne(`${api}/expenses?month=2025-11`).cancelled).toBe(true);

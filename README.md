@@ -43,6 +43,13 @@ Migration `0005_bill_category` marks the existing seeded `Bills` category as the
 
 The API is available at [http://localhost:8000](http://localhost:8000). Interactive API documentation is at [http://localhost:8000/docs](http://localhost:8000/docs).
 
+The API generates monthly bill occurrences through the current month at startup
+and at local midnight. If it was offline, startup catches up missed months.
+Failures are logged and retried at the next run. A newly created bill's first
+occurrence is saved immediately, even if its due date is in the future.
+Future-month bill lists show only saved occurrences; later recurring occurrences
+are created when their month begins. Keep the API running for automatic updates.
+
 ### Start the frontend
 
 Open a third PowerShell terminal in the project root. On the first run, install dependencies, then start Angular:

@@ -1,0 +1,55 @@
+# API Maintainability and Read-Path Improvements
+
+## Status
+
+GitHub issues #32-#35 are registered. Issue #34 is assigned to a separate coding session. Issue #32 is in PR [#36](https://github.com/miguellemos95/household_finances/pull/36), awaiting user review. Issues #33 and #35 have design-approval gates before implementation.
+
+## Objective
+
+Address an API correctness defect and improve bill/history read scalability and service-module maintainability without changing the selected FastAPI, SQLAlchemy, and PostgreSQL architecture without approval.
+
+## Current Architecture and Unit of Work
+
+The request path is FastAPI routing and validation -> router endpoint -> ledger service -> SQLAlchemy `Session` and ORM models -> PostgreSQL. There is no Mediatr or separate repository module. The router and service are explicit layers; persistence is accessed directly from the service.
+
+The request-scoped SQLAlchemy `Session` provides the Unit of Work behavior: it tracks pending changes and groups them into a database transaction. There is no separate application-level Unit of Work abstraction. Mutations made in one transaction are atomic at commit; `database.commit` rolls back a failed commit. Multi-record writes such as paying a bill, creating its expense, and recording history are committed together.
+
+Atomicity is per transaction, not automatically per entire HTTP request. A service can commit and then perform another database operation; if that later operation fails, the API can return an error after the earlier commit has persisted. Before issue #32, bill occurrence listing did this.
+
+## Requirements and Acceptance Criteria
+
+| Requirement | Ticket | Acceptance criteria |
+| --- | --- | --- |
+| API correctness | [#34](https://github.com/miguellemos95/household_finances/issues/34) | Editing a bill-payment expense updates the linked occurrence, expense, and history with correct old/new values; a failed commit persists none of those changes. |
+| Safe and scalable bill reads | [#32](https://github.com/miguellemos95/household_finances/issues/32) | GET `/bills` performs no writes, write locks, or commit; occurrence creation uses an automatic in-app write lifecycle; reads remain consistent and query work is bounded. |
+| Bounded history responses | [#33](https://github.com/miguellemos95/household_finances/issues/33) | History uses bounded pages, stable ordering, continuation, documented validation, and an API contract approved before implementation. |
+| Maintainable service boundaries | [#35](https://github.com/miguellemos95/household_finances/issues/35) | Ledger services are grouped into agreed cohesive modules without changing API behavior or adding unapproved Mediatr/repository abstractions. |
+
+## Design and Open Questions
+
+- Keep the existing router -> service -> SQLAlchemy architecture unless the user approves an architecture change.
+- Issue #32: on 2026-12-06 the user approved materializing recurring occurrences through the current month only, on startup and at local midnight, with catch-up after downtime. Future months remain available for other ledger data; their bill lists show only occurrences already saved. The first occurrence of a new bill is saved immediately, even for a future start date. A new backdated bill is caught up through the current month in its creation transaction.
+- A nullable per-bill `materialized_through` watermark tracks completed months. Existing bills begin without a watermark and are caught up on startup. Changing a bill's schedule resets its watermark for the next catch-up. Scheduler transactions lock bill rows in ID order, inspect existing occurrences in a bulk query, create missing instances, and advance watermarks atomically. Database errors are logged and retried on the next run. `GET /bills` performs only a read, without a write lock or commit.
+- Routine work is proportional to bills requiring generation and newly materialized months, rather than repeatedly iterating each bill's entire history. A first catch-up must still process each missing occurrence. The scheduler requires a running API process; an offline app catches up at startup.
+- For #33, agree on page versus cursor pagination, default and maximum page size, response shape, and compatibility.
+- For #35, agree on service module boundaries before restructuring.
+- For #34, use the existing session transaction and history service; no broader architecture change is needed.
+
+## Test and Error-Handling Table
+
+| Ticket | Scenario | Expected outcome | Actual outcome | Status |
+| --- | --- | --- | --- | --- |
+| #34 | PATCH a bill-linked expense; force commit failure | Linked records and history stay consistent; failed write is rolled back | Not run; fix pending | Not run |
+| #32 | Repeated/concurrent reads and SQL/commit inspection | Same results; no writes, write locks or commits | Concurrent SQLite API test passed | Passed |
+| #32 | Start date, missed months, leap/month-end dates, deleted bill | No occurrences before start; missing months generated once; deleted bill ignored | SQLite and PostgreSQL scheduler tests passed | Passed |
+| #32 | Long history and repeated scheduler run | Two SELECTs for a bill needing a new month; no generation on repeat | SQLite and PostgreSQL scheduler tests passed | Passed |
+| #32 | Concurrent scheduler runs | One occurrence per scheduled month, atomic progress | PostgreSQL scheduler test passed | Passed |
+| #32 | Scheduler commit failure | Roll back rows and progress, propagate error; later retry succeeds | SQLite and PostgreSQL failure tests passed | Passed |
+| #32 | Startup, midnight scheduling and storage error | Run at startup, wait until midnight, log failures and retry | SQLite and PostgreSQL lifecycle tests passed | Passed |
+| #32 | Upgrade existing database | Preserve existing bills; null watermark requests catch-up; downgrade removes the column | SQLite migration test and PostgreSQL `alembic check` passed | Passed |
+| #32 | Full backend regression (`python -m pytest --tb=short`) | Existing behavior and migrations remain covered | SQLite: 151 passed, 3 PostgreSQL-only tests skipped. PostgreSQL: 154 passed. | Passed |
+| #32 | Future-month notice and frontend regression | Explain that only saved future bill occurrences are shown; frontend regression passes | Initial suite failed on unflushed `/history` requests in the base fixture. After correcting the fixture, `npm test -- --watch=false` passed: 74 tests. | Passed after fixture fix |
+| #32 | Frontend production build | Build succeeds | `npm run build` passed with a pre-existing SCSS budget warning | Passed with warning |
+| #33 | First/next/empty page and invalid pagination inputs | Bounded, stable pages; standard validation error | Not run; contract pending | Not run |
+| #35 | Backend regression after service-only refactor | Existing API behavior and error handling are unchanged | Not run; design pending | Not run |
+| Audit baseline | `python -m pytest` from `household_finances/backend` | Existing backend suite passes; PostgreSQL-only concurrency cases require PostgreSQL | 139 passed, 3 skipped (PostgreSQL-only concurrency tests) on 2026-12-06 | Passed with skips |

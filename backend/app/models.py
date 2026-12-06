@@ -112,6 +112,7 @@ class Bill(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     recurrence: Mapped[str] = mapped_column(String(20))
     first_due_date: Mapped[date] = mapped_column(index=True)
+    materialized_through: Mapped[date | None]
     due_day: Mapped[int | None]
     default_amount: Mapped[Decimal] = mapped_column(
         Numeric(AMOUNT_PRECISION, AMOUNT_SCALE)
