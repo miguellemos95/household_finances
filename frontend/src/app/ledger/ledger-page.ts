@@ -12,17 +12,18 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, catchError, finalize, forkJoin, map, of, switchMap } from 'rxjs';
+import { Observable, Subject, catchError, finalize, forkJoin, map, of, switchMap } from 'rxjs';
 import { describeApiError } from './api-error';
+import { BillForm, BillFormSubmission } from './bill-form';
 import { ExpenseForm } from './expense-form';
 import {
+  Bill,
   BillOccurrence,
   Category,
   CategoryBudget,
   Expense,
   LedgerApi,
   MonthlySummary,
-  NOTE_MAX_LENGTH,
 } from './ledger-api';
 import { formatMonth, isMonth, shiftMonth, toIsoDate, toMonth } from './month';
 import { PartnerIncome } from './partner-income';
@@ -37,14 +38,6 @@ interface MonthLedger {
 type LedgerSection = 'overview' | 'expenses' | 'bills' | 'budgets';
 type EntryDialog = 'expense' | 'bill';
 
-interface BillDraft {
-  recurrence: string;
-  dueDate: string;
-  amount: string;
-  subcategory: string;
-  note: string;
-}
-
 function sameAmount(first: string, second: string): boolean {
   const normalize = (value: string): string => {
     const text = value.trim().replace(',', '.');
@@ -57,32 +50,29 @@ function sameAmount(first: string, second: string): boolean {
 
 @Component({
   selector: 'app-ledger-page',
-  imports: [CurrencyPipe, DatePipe, ExpenseForm, PartnerIncome],
+  imports: [BillForm, CurrencyPipe, DatePipe, ExpenseForm, PartnerIncome],
   templateUrl: './ledger-page.html',
   styleUrl: './ledger-page.scss',
 })
 export class LedgerPage implements OnInit {
   private readonly api = inject(LedgerApi);
   private readonly loads = new Subject<string>();
-  @ViewChild(ExpenseForm) private expenseForm?: ExpenseForm;
+  @ViewChild('expenseForm') private expenseForm?: ExpenseForm;
+  @ViewChild('expenseEditForm') private expenseEditForm?: ExpenseForm;
   @ViewChild('expenseDialog') private expenseDialog?: ElementRef<HTMLDialogElement>;
+  @ViewChild('expenseEditDialog') private expenseEditDialog?: ElementRef<HTMLDialogElement>;
   @ViewChild('billDialog') private billDialog?: ElementRef<HTMLDialogElement>;
-  @ViewChild('billCreateForm') private billCreateForm?: ElementRef<HTMLFormElement>;
+  @ViewChild('billEditDialog') private billEditDialog?: ElementRef<HTMLDialogElement>;
+  @ViewChild('billCreateForm') private billCreateForm?: BillForm;
+  @ViewChild('billEditForm') private billEditForm?: BillForm;
   @ViewChildren(PartnerIncome) private partnerIncomes!: QueryList<PartnerIncome>;
-  @ViewChild('billRecurrence') private billRecurrence?: ElementRef<HTMLSelectElement>;
-  @ViewChild('billDueDate') private billDueDate?: ElementRef<HTMLInputElement>;
-  @ViewChild('billAmount') private billAmount?: ElementRef<HTMLInputElement>;
-  @ViewChild('billSubcategory') private billSubcategory?: ElementRef<HTMLSelectElement>;
-  @ViewChild('billNote') private billNote?: ElementRef<HTMLInputElement>;
   @ViewChildren('budgetInput') private budgetInputs!: QueryList<ElementRef<HTMLInputElement>>;
   @ViewChildren('billAmountInput') private billAmountInputs!: QueryList<
     ElementRef<HTMLInputElement>
   >;
   @ViewChildren('billPaidDate') private billPaidDates!: QueryList<ElementRef<HTMLInputElement>>;
-  private billDraftBaseline: BillDraft = this.emptyBillDraft();
-
   protected readonly section = signal<LedgerSection>('overview');
-  protected readonly expenseSaved = signal(false);
+  protected readonly expenseSavedMessage = signal<string | null>(null);
   protected readonly billSaving = signal(false);
   protected readonly sections: { id: LedgerSection; label: string }[] = [
     { id: 'overview', label: 'Overview' },
@@ -102,10 +92,11 @@ export class LedgerPage implements OnInit {
   protected readonly budgetSaved = signal(false);
   protected readonly billError = signal<string | null>(null);
   protected readonly billSaved = signal(false);
+  protected readonly expenseEditing = signal<Expense | null>(null);
+  protected readonly billEditing = signal<BillOccurrence | null>(null);
   protected readonly billCategory = computed(() =>
     this.visibleLedger()?.categories.find((category) => category.is_bill_category),
   );
-  protected readonly billSubcategories = computed(() => this.billCategory()?.subcategories ?? []);
   protected readonly today = toIsoDate(new Date());
 
   constructor() {
@@ -137,8 +128,11 @@ export class LedgerPage implements OnInit {
   @HostListener('window:beforeunload', ['$event'])
   protected beforeUnload(event: BeforeUnloadEvent): void {
     const expenseChanged =
-      this.expenseDialog?.nativeElement.open && this.expenseForm?.hasUnsavedChanges();
-    const billChanged = this.billDialog?.nativeElement.open && this.billDraftChanged();
+      (this.expenseDialog?.nativeElement.open && this.expenseForm?.hasUnsavedChanges()) ||
+      (this.expenseEditDialog?.nativeElement.open && this.expenseEditForm?.hasUnsavedChanges());
+    const billChanged =
+      (this.billDialog?.nativeElement.open && this.billCreateForm?.hasUnsavedChanges()) ||
+      (this.billEditDialog?.nativeElement.open && this.billEditForm?.hasUnsavedChanges());
     if (expenseChanged || billChanged) {
       event.preventDefault();
       event.returnValue = ' ';
@@ -163,8 +157,8 @@ export class LedgerPage implements OnInit {
       return;
     }
     if (month !== this.month()) {
-      this.expenseSaved.set(false);
-      this.billDraftBaseline = this.emptyBillDraft();
+      this.expenseSavedMessage.set(null);
+      this.resetBillEntry();
     }
     this.month.set(month);
     this.reload();
@@ -174,15 +168,15 @@ export class LedgerPage implements OnInit {
     this.selectMonth(shiftMonth(this.month(), offset));
   }
 
-  protected showExpenseMonth(expense: Expense): void {
+  protected showExpenseMonth(expense: Expense, successMessage = 'Expense recorded.'): void {
     this.expenseDialog?.nativeElement.close();
     this.selectMonth(expense.transaction_date.slice(0, 7));
-    this.expenseSaved.set(true);
+    this.expenseSavedMessage.set(successMessage);
   }
 
   protected openDialog(kind: EntryDialog): void {
     if (kind === 'expense') {
-      this.expenseSaved.set(false);
+      this.expenseSavedMessage.set(null);
       this.expenseDialog?.nativeElement.showModal();
     } else {
       this.billSaved.set(false);
@@ -207,35 +201,9 @@ export class LedgerPage implements OnInit {
     return this.expenseForm?.isSaving() ?? false;
   }
 
-  private emptyBillDraft(): BillDraft {
-    return { recurrence: 'one_off', dueDate: '', amount: '', subcategory: '', note: '' };
-  }
-
-  private currentBillDraft(): BillDraft {
-    return {
-      recurrence: this.billRecurrence?.nativeElement.value ?? 'one_off',
-      dueDate: this.billDueDate?.nativeElement.value ?? '',
-      amount: this.billAmount?.nativeElement.value ?? '',
-      subcategory: this.billSubcategory?.nativeElement.value ?? '',
-      note: this.billNote?.nativeElement.value ?? '',
-    };
-  }
-
   private resetBillEntry(): void {
-    this.billCreateForm?.nativeElement.reset();
-    this.billDraftBaseline = this.emptyBillDraft();
+    this.billCreateForm?.resetEntry();
     this.billError.set(null);
-  }
-
-  private billDraftChanged(): boolean {
-    const bill = this.currentBillDraft();
-    return (
-      bill.recurrence !== this.billDraftBaseline.recurrence ||
-      bill.dueDate !== this.billDraftBaseline.dueDate ||
-      bill.amount !== this.billDraftBaseline.amount ||
-      bill.subcategory !== this.billDraftBaseline.subcategory ||
-      bill.note !== this.billDraftBaseline.note
-    );
   }
 
   private hasUnsavedChanges(): boolean {
@@ -243,11 +211,16 @@ export class LedgerPage implements OnInit {
     if (!ledger) return false;
     if (
       this.expenseForm?.hasUnsavedChanges() ||
+      (this.expenseEditing() && this.expenseEditForm?.hasUnsavedChanges()) ||
       this.partnerIncomes.some((partner) => partner.hasUnsavedChanges())
     ) {
       return true;
     }
-    if (this.billDraftChanged()) return true;
+    if (
+      this.billCreateForm?.hasUnsavedChanges() ||
+      (this.billEditing() && this.billEditForm?.hasUnsavedChanges())
+    )
+      return true;
     return (
       this.budgetInputs.some(({ nativeElement }) => {
         const budget = ledger.summary.category_budgets.find(
@@ -300,60 +273,50 @@ export class LedgerPage implements OnInit {
     return Math.min(Number(budget.percent), 100);
   }
 
-  protected recordBill(
-    recurrence: HTMLSelectElement,
-    dueDate: HTMLInputElement,
-    amount: HTMLInputElement,
-    subcategory: HTMLSelectElement,
-    note: HTMLInputElement,
-  ): void {
-    const parsedAmount = amount.value.trim().replace(',', '.');
+  protected saveBill(value: BillFormSubmission): void {
+    const bill = this.billEditing();
     const category = this.billCategory();
-    const subcategoryId = Number(subcategory.value);
-    if (Array.from(note.value).length > NOTE_MAX_LENGTH) {
-      this.billError.set('Note must be 50 characters or fewer.');
-      this.billSaved.set(false);
-      return;
-    }
-    if (!category || this.billSubcategories().length === 0) {
-      this.billError.set('Bill categories are unavailable. Reload the ledger and try again.');
-      this.billSaved.set(false);
-      return;
-    }
-    if (
-      !dueDate.value ||
-      !/^\d+(?:\.\d{1,2})?$/.test(parsedAmount) ||
-      Number(parsedAmount) <= 0 ||
-      !this.billSubcategories().some((item) => item.id === subcategoryId)
-    ) {
-      this.billError.set('Enter a due date, an amount greater than 0 and a bill category.');
-      this.billSaved.set(false);
-      return;
+    this.billSaved.set(false);
+    this.billError.set(null);
+    let request: Observable<Bill | BillOccurrence>;
+    if (bill === null) {
+      if (!category || value.subcategory_id === null) {
+        this.billError.set('Bill categories are unavailable. Reload the ledger and try again.');
+        return;
+      }
+      request = this.api.recordBill({
+        recurrence: value.recurrence,
+        due_date: value.due_date,
+        amount: value.amount,
+        category_id: category.id,
+        subcategory_id: value.subcategory_id,
+        note: value.note,
+      });
+    } else if (bill.status === 'paid') {
+      request = this.api.updatePaidBillOccurrence(bill.id, {
+        due_date: value.due_date,
+        paid_date: value.paid_date,
+        amount: value.amount,
+        note: value.note,
+      });
+    } else {
+      if (value.subcategory_id === null) {
+        this.billError.set('Choose a bill subcategory.');
+        return;
+      }
+      request = this.api.updateBill(bill.bill.id, {
+        recurrence: value.recurrence,
+        due_date: value.due_date,
+        amount: value.amount,
+        subcategory_id: value.subcategory_id,
+        note: value.note,
+      });
     }
     this.billSaving.set(true);
-    this.api
-      .recordBill({
-        recurrence: recurrence.value as 'one_off' | 'monthly',
-        due_date: dueDate.value,
-        amount: parsedAmount,
-        category_id: category.id,
-        subcategory_id: subcategoryId,
-        note: note.value || null,
-      })
-      .pipe(finalize(() => this.billSaving.set(false)))
-      .subscribe({
-        next: () => {
-          this.resetBillEntry();
-          this.billDialog?.nativeElement.close();
-          this.billError.set(null);
-          this.billSaved.set(true);
-          this.reload();
-        },
-        error: (error: unknown) => {
-          this.billError.set(describeApiError(error));
-          this.billSaved.set(false);
-        },
-      });
+    request.pipe(finalize(() => this.billSaving.set(false))).subscribe({
+      next: () => (bill ? this.finishBillEdit() : this.finishBillCreate()),
+      error: (error: unknown) => this.billError.set(describeApiError(error)),
+    });
   }
 
   protected adjustBillAmount(bill: BillOccurrence, amountInput: HTMLInputElement): void {
@@ -386,5 +349,55 @@ export class LedgerPage implements OnInit {
       },
       error: (error: unknown) => this.billError.set(describeApiError(error)),
     });
+  }
+
+  protected openExpenseEdit(expense: Expense): void {
+    this.expenseEditing.set(expense);
+    this.expenseEditDialog?.nativeElement.showModal();
+  }
+
+  protected closeExpenseEdit(): void {
+    if (this.expenseEditForm?.isSaving()) return;
+    this.expenseEditing.set(null);
+    this.expenseEditDialog?.nativeElement.close();
+  }
+
+  protected expenseEditIsSaving(): boolean {
+    return this.expenseEditForm?.isSaving() ?? false;
+  }
+
+  protected expenseEdited(expense: Expense): void {
+    this.expenseEditing.set(null);
+    this.expenseEditDialog?.nativeElement.close();
+    this.showExpenseMonth(expense, 'Expense updated.');
+  }
+
+  protected openBillEdit(bill: BillOccurrence): void {
+    this.billEditing.set(bill);
+    this.billError.set(null);
+    this.billEditDialog?.nativeElement.showModal();
+  }
+
+  protected closeBillEdit(): void {
+    if (this.billSaving()) return;
+    this.billEditing.set(null);
+    this.billError.set(null);
+    this.billEditDialog?.nativeElement.close();
+  }
+
+  private finishBillCreate(): void {
+    this.resetBillEntry();
+    this.billDialog?.nativeElement.close();
+    this.billSaved.set(true);
+    this.reload();
+  }
+
+  private finishBillEdit(): void {
+    this.billSaved.set(true);
+    this.billError.set(null);
+    this.billSaving.set(false);
+    this.billEditing.set(null);
+    this.billEditDialog?.nativeElement.close();
+    this.reload();
   }
 }

@@ -34,6 +34,60 @@ def test_clean_database_is_migrated_to_the_latest_revision(
     } <= tables
 
 
+def test_editing_migration_backfills_occurrence_snapshots(
+    tmp_path, monkeypatch, alembic_config: Config
+) -> None:
+    database_url = f"sqlite+pysqlite:///{(tmp_path / 'editing.db').as_posix()}"
+    monkeypatch.setenv("APP_DATABASE_URL", database_url)
+    command.upgrade(alembic_config, "0006_notes_classifications")
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        bill_category = connection.exec_driver_sql(
+            "SELECT id FROM categories WHERE is_bill_category"
+        ).scalar_one()
+        subcategory = connection.exec_driver_sql(
+            "SELECT id FROM subcategories WHERE category_id = ? LIMIT 1", (bill_category,)
+        ).scalar_one()
+        bill_id = connection.exec_driver_sql(
+            "INSERT INTO bills "
+            "(recurrence, first_due_date, due_day, default_amount, category_id, subcategory_id, note) "
+            "VALUES ('one_off', '2025-12-10', NULL, 40.00, ?, ?, 'Original') "
+            "RETURNING id",
+            (bill_category, subcategory),
+        ).scalar_one()
+        connection.exec_driver_sql(
+            "INSERT INTO bill_occurrences "
+            "(bill_id, due_date, amount, status) "
+            "VALUES (?, '2025-12-10', 40.00, 'pending')",
+            (bill_id,),
+        )
+    command.upgrade(alembic_config, "head")
+    with engine.connect() as connection:
+        row = connection.exec_driver_sql(
+            "SELECT category_id, subcategory_id, note FROM bill_occurrences"
+        ).one()
+        assert row.category_id == bill_category
+        assert row.subcategory_id == subcategory
+        assert row.note == "Original"
+        assert "category_id" in {
+            column["name"] for column in inspect(connection).get_columns("bill_occurrences")
+        }
+        assert {tuple(item["column_names"]) for item in inspect(connection).get_unique_constraints("bill_occurrences")} >= {
+            ("bill_id", "due_date"), ("expense_id",)
+        }
+    for sql in (
+        "UPDATE bill_occurrences SET category_id = 999999",
+        "UPDATE bill_occurrences SET category_id = NULL",
+        "UPDATE bill_occurrences SET subcategory_id = 999999",
+        "UPDATE bill_occurrences SET note = '" + "x" * 51 + "'",
+    ):
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.exec_driver_sql("PRAGMA foreign_keys = ON")
+                connection.exec_driver_sql(sql)
+    engine.dispose()
+
+
 def test_models_do_not_drift_from_migrations(
     migrated_database_url: str,
     alembic_config: Config,

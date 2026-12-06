@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from api_client import send
 from app.config import Settings
 from app.main import create_app
-from app.models import Category, Expense, Subcategory
+from app.models import Bill, BillOccurrence, Category, Expense, Subcategory
 
 Api = Callable[..., Response]
 
@@ -783,6 +783,9 @@ def test_bill_payment_counts_in_paid_month_and_budget(api: Api) -> None:
         bill for bill in read_month(api, "/bills", "2025-11")
         if bill["due_date"] == "2025-11-30"
     )
+    assert occurrence["id"] in {
+        bill["id"] for bill in read_month(api, "/bills", "2025-12")
+    }
     for month in ("2025-11", "2025-12"):
         summary = read_month(api, "/summary", month)
         assert summary["total_expenses"] == "0.00"
@@ -800,6 +803,13 @@ def test_bill_payment_counts_in_paid_month_and_budget(api: Api) -> None:
     assert december["category_budgets"][0]["state"] == "warning"
     assert december["balance"] == "-80.00"
     assert read_month(api, "/expenses", "2025-12") == []
+    assert any(
+        bill["id"] == occurrence["id"] and bill["status"] == "paid"
+        for bill in read_month(api, "/bills", "2025-11")
+    )
+    assert occurrence["id"] not in {
+        bill["id"] for bill in read_month(api, "/bills", "2025-12")
+    }
     next_occurrence = next(
         bill for bill in read_month(api, "/bills", "2025-12")
         if bill["due_date"] == "2025-12-30"
@@ -996,6 +1006,459 @@ def test_concurrent_bill_payments_create_one_expense(api: Api, ledger_app: FastA
     assert read_month(api, "/expenses", "2025-12") == []
     with Session(engine) as session:
         assert session.scalar(select(func.count(Expense.id))) == 1
+
+
+def test_manual_expense_can_be_edited(api: Api) -> None:
+    created = record_expense(api, "2025-11-03", "12.36", "Beauty", "Hair")
+    expense_id = created.json()["id"]
+    beauty = category_reference(api, "Beauty", "Face")
+    response = api(
+        "PATCH",
+        f"/expenses/{expense_id}",
+        json={
+            "transaction_date": "2025-11-08",
+            "amount": "15.50",
+            **beauty,
+            "note": "Updated note",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["transaction_date"] == "2025-11-08"
+    assert response.json()["amount"] == "15.50"
+    assert response.json()["subcategory"]["name"] == "Face"
+    assert response.json()["note"] == "Updated note"
+    assert read_month(api, "/expenses", "2025-11")[0]["id"] == expense_id
+
+
+def test_edit_manual_expense_missing_or_invalid_is_explicit(api: Api) -> None:
+    missing = api(
+        "PATCH",
+        "/expenses/999999",
+        json={
+            "transaction_date": "2025-11-08",
+            "amount": "15.50",
+            **category_reference(api, "Groceries"),
+            "note": None,
+        },
+    )
+    assert missing.status_code == 404
+
+    created = record_expense(api, "2025-11-03", "12.36", "Groceries")
+    invalid = api(
+        "PATCH",
+        f"/expenses/{created.json()['id']}",
+        json={
+            "transaction_date": "2025-11-08",
+            "amount": "15.50",
+            **category_reference(api, "Bills", "Water"),
+            "note": None,
+        },
+    )
+    assert_invalid(invalid, "category_id")
+    assert created.json()["amount"] == "12.36"
+
+
+def test_bill_edit_reschedules_unpaid_and_paid_history_is_unchanged(api: Api) -> None:
+    category = category_reference(api, "Bills", "Water")
+    created = api(
+        "POST",
+        "/bills",
+        json={
+            "recurrence": "monthly",
+            "due_date": "2025-10-31",
+            "amount": "40.00",
+            **category,
+        },
+    )
+    assert created.status_code == 201
+    bill_id = created.json()["id"]
+    paid = next(
+        item
+        for item in read_month(api, "/bills", "2025-11")
+        if item["due_date"] == "2025-11-30"
+    )
+    assert api(
+        "POST",
+        f"/bills/occurrences/{paid['id']}/pay",
+        json={"paid_amount": "40.00", "paid_date": "2025-11-10"},
+    ).status_code == 200
+
+    response = api(
+        "PATCH",
+        f"/bills/{bill_id}",
+        json={
+            "recurrence": "monthly",
+            "due_date": "2025-12-15",
+            "amount": "55.00",
+            "subcategory_id": category_reference(api, "Bills", "Electricity")["subcategory_id"],
+            "note": "Updated bill",
+        },
+    )
+    assert response.status_code == 200
+    unpaid = [
+        item
+        for item in read_month(api, "/bills", "2025-12")
+        if item["status"] != "paid"
+    ]
+    assert any(item["due_date"] == "2025-12-15" for item in unpaid)
+    assert all(item["amount"] == "55.00" for item in unpaid)
+    paid_after = next(
+        item
+        for item in read_month(api, "/bills", "2025-11")
+        if item["status"] == "paid"
+    )
+    assert paid_after["due_date"] == "2025-11-30"
+    assert paid_after["paid_amount"] == "40.00"
+
+
+def test_paid_occurrence_edit_synchronizes_linked_expense(
+    api: Api, ledger_app: FastAPI
+) -> None:
+    category = category_reference(api, "Bills", "Water")
+    assert api(
+        "POST",
+        "/bills",
+        json={
+            "recurrence": "one_off",
+            "due_date": "2025-12-10",
+            "amount": "40.00",
+            **category,
+        },
+    ).status_code == 201
+    occurrence = read_month(api, "/bills", "2025-12")[0]
+    assert api(
+        "POST",
+        f"/bills/occurrences/{occurrence['id']}/pay",
+        json={"paid_amount": "40.00", "paid_date": "2025-12-10"},
+    ).status_code == 200
+
+    response = api(
+        "PATCH",
+        f"/bills/occurrences/{occurrence['id']}",
+        json={
+            "due_date": "2025-12-12",
+            "paid_date": "2025-12-11",
+            "amount": "42.50",
+            "note": "Corrected",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["due_date"] == "2025-12-12"
+    assert response.json()["paid_date"] == "2025-12-11"
+    assert response.json()["paid_amount"] == "42.50"
+    with Session(ledger_app.state.database_engine) as session:
+        expense = session.scalar(
+            select(Expense).where(Expense.amount == Decimal("42.50"))
+        )
+    assert expense is not None
+    assert expense.transaction_date == date(2025, 12, 11)
+    assert expense.note == "Corrected"
+
+
+def test_switch_monthly_to_one_off_preserves_all_unpaid_occurrences(api: Api) -> None:
+    water = category_reference(api, "Bills", "Water")
+    response = api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-10-10",
+        "amount": "40.00", **water, "note": "Original",
+    })
+    assert response.status_code == 201
+    bill_id = response.json()["id"]
+    before = read_month(api, "/bills", "2025-12")
+    assert [item["due_date"] for item in before] == [
+        "2025-10-10", "2025-11-10", "2025-12-10",
+    ]
+
+    response = api("PATCH", f"/bills/{bill_id}", json={
+        "recurrence": "one_off", "due_date": "2025-10-10",
+        "amount": "45.00", "subcategory_id": water["subcategory_id"],
+        "note": "Updated",
+    })
+    assert response.status_code == 200
+    after = read_month(api, "/bills", "2025-12")
+    assert [item["id"] for item in after] == [item["id"] for item in before]
+    assert [item["due_date"] for item in after] == [item["due_date"] for item in before]
+    assert all(item["amount"] == "45.00" and item["note"] == "Updated" for item in after)
+    assert len(read_month(api, "/bills", "2026-01")) == 3
+
+
+@pytest.mark.parametrize(
+    ("due_date", "read_date", "expected"),
+    [
+        ("2025-11-10", "2026-01", ["2025-11-10", "2025-12-10", "2026-01-10"]),
+        ("2025-09-10", "2025-11", ["2025-09-10", "2025-10-10", "2025-11-10"]),
+    ],
+)
+def test_monthly_reschedule_handles_dates_overlapping_existing_occurrences(
+    api: Api, due_date: str, read_date: str, expected: list[str]
+) -> None:
+    water = category_reference(api, "Bills", "Water")
+    response = api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-10-10",
+        "amount": "40.00", **water,
+    })
+    assert response.status_code == 201
+    bill_id = response.json()["id"]
+    before = read_month(api, "/bills", "2025-12")
+    assert len(before) == 3
+    response = api("PATCH", f"/bills/{bill_id}", json={
+        "recurrence": "monthly", "due_date": due_date,
+        "amount": "40.00", "subcategory_id": water["subcategory_id"],
+        "note": None,
+    })
+    assert response.status_code == 200
+    after = read_month(api, "/bills", read_date)
+    assert [item["due_date"] for item in after] == expected
+    assert [item["id"] for item in after] == [item["id"] for item in before]
+
+
+def test_correcting_paid_recurring_due_date_does_not_generate_duplicate(api: Api) -> None:
+    water = category_reference(api, "Bills", "Water")
+    response = api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-11-10",
+        "amount": "40.00", **water,
+    })
+    assert response.status_code == 201
+    occurrence = read_month(api, "/bills", "2025-11")[0]
+    assert api("POST", f"/bills/occurrences/{occurrence['id']}/pay", json={
+        "paid_amount": "40.00", "paid_date": "2025-11-10",
+    }).status_code == 200
+    response = api("PATCH", f"/bills/occurrences/{occurrence['id']}", json={
+        "due_date": "2025-11-11", "paid_date": "2025-11-10",
+        "amount": "40.00", "note": None,
+    })
+    assert response.status_code == 200
+    occurrences = read_month(api, "/bills", "2025-11")
+    assert len(occurrences) == 1
+    assert occurrences[0]["id"] == occurrence["id"]
+    assert occurrences[0]["due_date"] == "2025-11-11"
+    response = api("PATCH", f"/bills/occurrences/{occurrence['id']}", json={
+        "due_date": "2025-11-12", "paid_date": "2025-11-10",
+        "amount": "40.00", "note": None,
+    })
+    assert response.status_code == 200
+    occurrences = read_month(api, "/bills", "2025-11")
+    assert len(occurrences) == 1
+    assert occurrences[0]["due_date"] == "2025-11-12"
+
+
+@pytest.mark.parametrize("corrected_due_date", ["2025-11-11", "2025-12-01"])
+def test_changing_schedule_does_not_create_another_bill_for_paid_month(
+    api: Api, corrected_due_date: str
+) -> None:
+    water = category_reference(api, "Bills", "Water")
+    response = api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-11-10",
+        "amount": "40.00", **water,
+    })
+    bill_id = response.json()["id"]
+    occurrences = read_month(api, "/bills", "2025-12")
+    paid = occurrences[0]
+    assert api("POST", f"/bills/occurrences/{paid['id']}/pay", json={
+        "paid_amount": "40.00", "paid_date": "2025-11-10",
+    }).status_code == 200
+    assert api("PATCH", f"/bills/occurrences/{paid['id']}", json={
+        "due_date": corrected_due_date, "paid_date": "2025-11-10",
+        "amount": "40.00", "note": None,
+    }).status_code == 200
+    assert api("PATCH", f"/bills/{bill_id}", json={
+        "recurrence": "monthly", "due_date": "2025-11-15",
+        "amount": "45.00", "subcategory_id": water["subcategory_id"],
+        "note": None,
+    }).status_code == 200
+    november = read_month(api, "/bills", "2025-11")
+    assert [item["id"] for item in november] == (
+        [paid["id"]] if corrected_due_date.startswith("2025-11") else []
+    )
+    december = read_month(api, "/bills", "2025-12")
+    unpaid = [item for item in december if item["status"] != "paid"]
+    assert len(unpaid) == 1
+    assert unpaid[0]["id"] == occurrences[1]["id"]
+    assert unpaid[0]["due_date"] == "2025-12-15"
+    assert unpaid[0]["amount"] == "45.00"
+
+
+def test_paid_occurrence_due_date_conflict_does_not_change_linked_records(
+    api: Api, ledger_app: FastAPI
+) -> None:
+    water = category_reference(api, "Bills", "Water")
+    assert api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-11-10",
+        "amount": "40.00", **water,
+    }).status_code == 201
+    occurrences = read_month(api, "/bills", "2025-12")
+    paid = occurrences[0]
+    assert api("POST", f"/bills/occurrences/{paid['id']}/pay", json={
+        "paid_amount": "40.00", "paid_date": "2025-11-10",
+    }).status_code == 200
+    response = api("PATCH", f"/bills/occurrences/{paid['id']}", json={
+        "due_date": occurrences[1]["due_date"], "paid_date": "2025-11-11",
+        "amount": "60.00", "note": "Must not persist",
+    })
+    assert response.status_code == 409
+    with Session(ledger_app.state.database_engine) as session:
+        occurrence = session.get(BillOccurrence, paid["id"])
+        assert occurrence is not None
+        expense = session.get(Expense, occurrence.expense_id)
+        assert occurrence.due_date == date(2025, 11, 10)
+        assert occurrence.paid_date == date(2025, 11, 10)
+        assert occurrence.paid_amount == Decimal("40.00")
+        assert occurrence.note is None
+        assert expense is not None
+        assert expense.transaction_date == date(2025, 11, 10)
+        assert expense.amount == Decimal("40.00")
+        assert expense.note is None
+
+
+def test_paid_due_date_rejects_conflict_with_ungenerated_recurring_occurrence(api: Api) -> None:
+    water = category_reference(api, "Bills", "Water")
+    assert api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-11-10",
+        "amount": "40.00", **water,
+    }).status_code == 201
+    paid = read_month(api, "/bills", "2025-11")[0]
+    assert api("POST", f"/bills/occurrences/{paid['id']}/pay", json={
+        "paid_amount": "40.00", "paid_date": "2025-11-10",
+    }).status_code == 200
+    response = api("PATCH", f"/bills/occurrences/{paid['id']}", json={
+        "due_date": "2025-12-10", "paid_date": "2025-11-10",
+        "amount": "40.00", "note": None,
+    })
+    assert response.status_code == 409
+    december = read_month(api, "/bills", "2025-12")
+    assert len(december) == 1
+    assert december[0]["status"] != "paid"
+    assert december[0]["due_date"] == "2025-12-10"
+
+
+def test_paid_occurrence_edit_commit_failure_rolls_back_both_records(
+    api: Api, ledger_app: FastAPI
+) -> None:
+    assert api("POST", "/bills", json={
+        "recurrence": "one_off", "due_date": "2025-11-10",
+        "amount": "40.00", **category_reference(api, "Bills", "Water"),
+    }).status_code == 201
+    paid = read_month(api, "/bills", "2025-11")[0]
+    assert api("POST", f"/bills/occurrences/{paid['id']}/pay", json={
+        "paid_amount": "40.00", "paid_date": "2025-11-10",
+    }).status_code == 200
+    with failing_commits(ledger_app):
+        response = api("PATCH", f"/bills/occurrences/{paid['id']}", json={
+            "due_date": "2025-11-11", "paid_date": "2025-11-11",
+            "amount": "60.00", "note": "Must not persist",
+        })
+    assert_sanitized_storage_failure(response)
+    with Session(ledger_app.state.database_engine) as session:
+        occurrence = session.get(BillOccurrence, paid["id"])
+        assert occurrence is not None
+        expense = session.get(Expense, occurrence.expense_id)
+        assert occurrence.due_date == date(2025, 11, 10)
+        assert occurrence.paid_date == date(2025, 11, 10)
+        assert occurrence.paid_amount == Decimal("40.00")
+        assert occurrence.note is None
+        assert expense is not None
+        assert expense.transaction_date == date(2025, 11, 10)
+        assert expense.amount == Decimal("40.00")
+        assert expense.note is None
+
+
+def test_concurrent_paid_due_date_corrections_report_conflict(
+    api: Api, ledger_app: FastAPI
+) -> None:
+    engine = ledger_app.state.database_engine
+    if engine.dialect.name != "postgresql":
+        pytest.skip("Concurrent transaction test requires PostgreSQL.")
+    water = category_reference(api, "Bills", "Water")
+    assert api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-11-10",
+        "amount": "40.00", **water,
+    }).status_code == 201
+    occurrences = read_month(api, "/bills", "2025-12")
+    for item in occurrences:
+        assert api("POST", f"/bills/occurrences/{item['id']}/pay", json={
+            "paid_amount": "40.00", "paid_date": item["due_date"],
+        }).status_code == 200
+    barrier = Barrier(2, timeout=10)
+
+    def synchronize_reads(conn, cursor, statement, parameters, context, executemany):
+        if statement.lower().startswith("select bill_occurrences.bill_id "):
+            barrier.wait()
+
+    def correct(item):
+        return api("PATCH", f"/bills/occurrences/{item['id']}", json={
+            "due_date": "2025-11-20", "paid_date": item["due_date"],
+            "amount": "40.00", "note": None,
+        })
+
+    event.listen(engine, "after_cursor_execute", synchronize_reads)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(correct, occurrences))
+    finally:
+        event.remove(engine, "after_cursor_execute", synchronize_reads)
+    assert sorted(response.status_code for response in responses) == [200, 409]
+
+
+def test_bill_reschedule_commit_failure_rolls_back_all_changes(
+    api: Api, ledger_app: FastAPI
+) -> None:
+    water = category_reference(api, "Bills", "Water")
+    response = api("POST", "/bills", json={
+        "recurrence": "monthly", "due_date": "2025-10-10",
+        "amount": "40.00", **water,
+    })
+    bill_id = response.json()["id"]
+    before = read_month(api, "/bills", "2025-12")
+    with failing_commits(ledger_app):
+        response = api("PATCH", f"/bills/{bill_id}", json={
+            "recurrence": "monthly", "due_date": "2025-11-10",
+            "amount": "45.00", "subcategory_id": water["subcategory_id"],
+            "note": "Must not persist",
+        })
+    assert_sanitized_storage_failure(response)
+    with Session(ledger_app.state.database_engine) as session:
+        bill = session.get(Bill, bill_id)
+        assert bill is not None
+        assert bill.first_due_date == date(2025, 10, 10)
+        assert bill.default_amount == Decimal("40.00")
+        occurrences = session.scalars(
+            select(BillOccurrence)
+            .where(BillOccurrence.bill_id == bill_id)
+            .order_by(BillOccurrence.id)
+        ).all()
+        assert [item.due_date.isoformat() for item in occurrences] == [
+            item["due_date"] for item in before
+        ]
+        assert all(item.amount == Decimal("40.00") for item in occurrences)
+
+
+def test_edit_paid_occurrence_rejects_future_paid_date(api: Api) -> None:
+    assert api(
+        "POST",
+        "/bills",
+        json={
+            "recurrence": "one_off",
+            "due_date": "2025-12-10",
+            "amount": "40.00",
+            **category_reference(api, "Bills", "Water"),
+        },
+    ).status_code == 201
+    occurrence = read_month(api, "/bills", "2025-12")[0]
+    assert api(
+        "POST",
+        f"/bills/occurrences/{occurrence['id']}/pay",
+        json={"paid_amount": "40.00", "paid_date": "2025-12-10"},
+    ).status_code == 200
+    response = api(
+        "PATCH",
+        f"/bills/occurrences/{occurrence['id']}",
+        json={
+            "due_date": "2025-12-12",
+            "paid_date": "2025-12-16",
+            "amount": "42.50",
+            "note": None,
+        },
+    )
+    assert_invalid(response, "paid_date")
 
 
 def test_concurrent_bill_listing_generates_one_occurrence(api: Api, ledger_app: FastAPI) -> None:

@@ -132,6 +132,7 @@ class BillOccurrence(Base):
         CheckConstraint("amount > 0", name="ck_bill_occurrences_amount_positive"),
         CheckConstraint("paid_amount IS NULL OR paid_amount > 0",
                         name="ck_bill_occurrences_paid_amount_positive"),
+        CheckConstraint("note IS NULL OR length(note) <= 50", name="ck_bill_occurrences_note_length"),
         CheckConstraint(
             "(status IN ('pending', 'overdue') AND paid_amount IS NULL AND paid_date IS NULL) OR "
             "(status = 'paid' AND paid_amount IS NOT NULL AND paid_date IS NOT NULL)",
@@ -142,6 +143,7 @@ class BillOccurrence(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     bill_id: Mapped[int] = mapped_column(ForeignKey("bills.id"))
     due_date: Mapped[date] = mapped_column(index=True)
+    original_due_date: Mapped[date | None]
     amount: Mapped[Decimal] = mapped_column(Numeric(AMOUNT_PRECISION, AMOUNT_SCALE))
     status: Mapped[str] = mapped_column(String(20), default="pending")
     paid_amount: Mapped[Decimal | None] = mapped_column(
@@ -151,4 +153,13 @@ class BillOccurrence(Base):
     expense_id: Mapped[int | None] = mapped_column(
         ForeignKey("expenses.id"), unique=True
     )
+    category_id: Mapped[int] = mapped_column(
+        ForeignKey("categories.id", name="fk_bill_occurrences_category")
+    )
+    subcategory_id: Mapped[int | None] = mapped_column(
+        ForeignKey("subcategories.id", name="fk_bill_occurrences_subcategory")
+    )
+    note: Mapped[str | None] = mapped_column(String(NOTE_LENGTH))
     bill: Mapped[Bill] = relationship(back_populates="occurrences")
+    category: Mapped[Category] = relationship()
+    subcategory: Mapped[Subcategory | None] = relationship()

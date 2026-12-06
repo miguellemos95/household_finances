@@ -76,6 +76,9 @@ export interface Bill {
 export interface BillOccurrence {
   id: number;
   bill: Bill;
+  category: NamedReference;
+  subcategory: NamedReference | null;
+  note: string | null;
   due_date: string;
   amount: string;
   status: 'pending' | 'overdue' | 'paid';
@@ -89,6 +92,29 @@ export interface NewBill {
   amount: string;
   category_id: number;
   subcategory_id: number;
+  note: string | null;
+}
+
+export interface UpdateExpense {
+  transaction_date: string;
+  amount: string;
+  category_id: number;
+  subcategory_id: number | null;
+  note: string | null;
+}
+
+export interface UpdateBill {
+  recurrence: 'one_off' | 'monthly';
+  due_date: string;
+  amount: string;
+  subcategory_id: number;
+  note: string | null;
+}
+
+export interface UpdatePaidBillOccurrence {
+  due_date: string;
+  paid_date: string;
+  amount: string;
   note: string | null;
 }
 
@@ -113,6 +139,10 @@ export class LedgerApi {
     return this.http.post<Expense>(`${this.baseUrl}/expenses`, expense);
   }
 
+  updateExpense(id: number, expense: UpdateExpense): Observable<Expense> {
+    return this.http.patch<Expense>(`${this.baseUrl}/expenses/${id}`, expense);
+  }
+
   recordIncome(income: NewIncome): Observable<unknown> {
     return this.http.post(`${this.baseUrl}/incomes`, income);
   }
@@ -135,6 +165,20 @@ export class LedgerApi {
 
   recordBill(bill: NewBill): Observable<Bill> {
     return this.http.post<Bill>(`${this.baseUrl}/bills`, bill);
+  }
+
+  updateBill(id: number, bill: UpdateBill): Observable<Bill> {
+    return this.http.patch<Bill>(`${this.baseUrl}/bills/${id}`, bill);
+  }
+
+  updatePaidBillOccurrence(
+    id: number,
+    occurrence: UpdatePaidBillOccurrence,
+  ): Observable<BillOccurrence> {
+    return this.http.patch<BillOccurrence>(
+      `${this.baseUrl}/bills/occurrences/${id}`,
+      occurrence,
+    );
   }
 
   adjustBillAmount(id: number, amount: string): Observable<BillOccurrence> {

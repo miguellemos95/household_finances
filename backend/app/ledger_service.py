@@ -22,10 +22,12 @@ from app.models import (
 from app.months import month_bounds
 from app.schemas import (
     BillCreate,
+    BillUpdate,
     BillOccurrenceRead,
     BillRead,
     CategoryBudgetRead,
     ExpenseCreate,
+    ExpenseUpdate,
     IncomeCreate,
     MemberIncome,
     MonthlySummary,
@@ -93,6 +95,64 @@ def record_expense(session: Session, entry: ExpenseCreate, today: date) -> Expen
         note=entry.note,
     )
     session.add(expense)
+    commit(session)
+    return expense
+
+
+def update_expense(
+    session: Session,
+    expense_id: int,
+    entry: ExpenseUpdate,
+    today: date,
+) -> Expense:
+    expense = session.get(
+        Expense,
+        expense_id,
+        options=(joinedload(Expense.category), joinedload(Expense.subcategory)),
+    )
+    if expense is None:
+        raise NotFoundError("Expense does not exist.")
+    if entry.transaction_date > today:
+        raise InvalidEntryError(
+            "Transaction date cannot be in the future.",
+            field="transaction_date",
+        )
+
+    occurrence = session.scalar(
+        select(BillOccurrence)
+        .where(BillOccurrence.expense_id == expense_id)
+        .with_for_update(of=BillOccurrence)
+    )
+    if occurrence is not None:
+        if (
+            entry.category_id != occurrence.category_id
+            or entry.subcategory_id != occurrence.subcategory_id
+        ):
+            raise InvalidEntryError(
+                "A bill-payment expense category and subcategory cannot be changed.",
+                field="category_id",
+            )
+        occurrence.paid_date = entry.transaction_date
+        occurrence.amount = entry.amount
+        occurrence.paid_amount = entry.amount
+        occurrence.note = entry.note
+        expense.transaction_date = entry.transaction_date
+        expense.amount = entry.amount
+        expense.note = entry.note
+        commit(session)
+        return expense
+
+    category = session.get(Category, entry.category_id)
+    if category is None:
+        raise InvalidEntryError("Category does not exist.", field="category_id")
+    if category.is_bill_category:
+        raise InvalidEntryError("Bills cannot be recorded as manual expenses.", field="category_id")
+    subcategory = _validate_subcategory(session, category, entry.subcategory_id)
+    expense.category = category
+    expense.subcategory = subcategory
+    expense.transaction_date = entry.transaction_date
+    expense.amount = entry.amount
+    expense.note = entry.note
     commit(session)
     return expense
 
@@ -263,11 +323,124 @@ def create_bill(
         due_date=entry.due_date,
         amount=entry.amount,
         status="pending",
+        category=category,
+        subcategory=subcategory,
+        note=entry.note,
     )
     bill.occurrences.append(first_occurrence)
     session.add(bill)
     commit(session)
     return bill
+
+
+def update_bill(
+    session: Session,
+    bill_id: int,
+    entry: BillUpdate,
+) -> Bill:
+    if entry.recurrence not in {"one_off", "monthly"}:
+        raise InvalidEntryError(
+            "Recurrence must be one_off or monthly.",
+            field="recurrence",
+        )
+    bill = session.scalar(
+        select(Bill)
+        .options(
+            joinedload(Bill.category),
+            joinedload(Bill.subcategory),
+        )
+        .where(Bill.id == bill_id)
+        .with_for_update(of=Bill)
+    )
+    if bill is None:
+        raise NotFoundError("Bill does not exist.")
+    subcategory = session.get(Subcategory, entry.subcategory_id)
+    if subcategory is None or subcategory.category_id != bill.category_id:
+        raise InvalidEntryError(
+            "Subcategory does not belong to the bill category.",
+            field="subcategory_id",
+        )
+    occurrences = session.scalars(
+        select(BillOccurrence)
+        .where(BillOccurrence.bill_id == bill_id)
+        .order_by(BillOccurrence.id)
+        .with_for_update(of=BillOccurrence)
+    ).all()
+
+    was_monthly = bill.recurrence == "monthly"
+    bill.recurrence = entry.recurrence
+    bill.first_due_date = entry.due_date
+    bill.due_day = entry.due_date.day if entry.recurrence == "monthly" else None
+    bill.default_amount = entry.amount
+    bill.subcategory = subcategory
+    bill.note = entry.note
+
+    paid_dates = {
+        occurrence.due_date
+        for occurrence in occurrences
+        if occurrence.status == "paid"
+    }
+    paid_months = {
+        _scheduled_month(occurrence)
+        for occurrence in occurrences
+        if occurrence.status == "paid"
+    }
+    unpaid = sorted(
+        (occurrence for occurrence in occurrences if occurrence.status != "paid"),
+        key=lambda occurrence: (occurrence.due_date, occurrence.id),
+    )
+    if entry.recurrence == "one_off":
+        if was_monthly or len(unpaid) > 1:
+            schedule: list[date] = [occurrence.due_date for occurrence in unpaid]
+        else:
+            schedule = [entry.due_date for _ in unpaid]
+    else:
+        schedule = []
+        cursor = entry.due_date.replace(day=1)
+        for _ in range(len(unpaid)):
+            candidate = _due_date_for_month(cursor.year, cursor.month, bill.due_day)
+            while candidate in paid_dates or cursor in paid_months or candidate in schedule:
+                cursor = _next_month(cursor)
+                candidate = _due_date_for_month(cursor.year, cursor.month, bill.due_day)
+            schedule.append(candidate)
+            cursor = _next_month(cursor)
+    if any(due_date in paid_dates for due_date in schedule):
+        raise ConflictError("The due date conflicts with a paid bill occurrence.")
+    _reschedule_unpaid(session, unpaid, schedule)
+    for occurrence in unpaid:
+        occurrence.amount = entry.amount
+        occurrence.status = "pending"
+        occurrence.category = bill.category
+        occurrence.subcategory = subcategory
+        occurrence.note = entry.note
+    commit(session)
+    return bill
+
+
+def _reschedule_unpaid(
+    session: Session, occurrences: list[BillOccurrence], schedule: list[date]
+) -> None:
+    occupied = {occurrence.due_date for occurrence in occurrences}
+    remaining = [
+        (occurrence, due_date)
+        for occurrence, due_date in zip(occurrences, schedule)
+        if occurrence.due_date != due_date
+    ]
+    while remaining:
+        for occurrence, due_date in remaining:
+            if due_date not in occupied:
+                occupied.remove(occurrence.due_date)
+                occurrence.due_date = due_date
+                session.flush()
+                occupied.add(due_date)
+                remaining.remove((occurrence, due_date))
+                break
+        else:
+            raise ConflictError("The bill occurrences cannot be rescheduled.")
+
+
+def _scheduled_month(occurrence: BillOccurrence) -> date:
+    return (occurrence.original_due_date or occurrence.due_date).replace(day=1)
 
 
 def list_bill_occurrences(
@@ -281,13 +454,23 @@ def list_bill_occurrences(
     ).all()
     for bill in bills:
         if bill.recurrence == "monthly":
+            paid_months = {
+                _scheduled_month(occurrence)
+                for occurrence in session.scalars(
+                    select(BillOccurrence).where(
+                        BillOccurrence.bill_id == bill.id,
+                        BillOccurrence.status == "paid",
+                    )
+                )
+            }
             cursor = bill.first_due_date.replace(day=1)
             while cursor <= month.replace(day=1):
                 due_date = _due_date_for_month(cursor.year, cursor.month, bill.due_day)
-                if not session.scalar(
+                if cursor not in paid_months and not session.scalar(
                     select(BillOccurrence.id).where(
                         BillOccurrence.bill_id == bill.id,
-                        BillOccurrence.due_date == due_date,
+                        (BillOccurrence.due_date == due_date)
+                        | (BillOccurrence.original_due_date == due_date),
                     )
                 ):
                     session.add(
@@ -296,6 +479,9 @@ def list_bill_occurrences(
                             due_date=due_date,
                             amount=bill.default_amount,
                             status="pending",
+                            category=bill.category,
+                            subcategory=bill.subcategory,
+                            note=bill.note,
                         )
                     )
                 if cursor == month.replace(day=1):
@@ -309,6 +495,8 @@ def list_bill_occurrences(
         .options(
             joinedload(BillOccurrence.bill).joinedload(Bill.category),
             joinedload(BillOccurrence.bill).joinedload(Bill.subcategory),
+            joinedload(BillOccurrence.category),
+            joinedload(BillOccurrence.subcategory),
         )
         .join(Bill, BillOccurrence.bill_id == Bill.id)
         .where(
@@ -316,10 +504,6 @@ def list_bill_occurrences(
             | (
                 (BillOccurrence.status != "paid")
                 & (BillOccurrence.due_date < first_day)
-            )
-            | (
-                (BillOccurrence.status == "paid")
-                & (BillOccurrence.paid_date.between(first_day, last_day))
             )
         )
         .order_by(BillOccurrence.due_date, BillOccurrence.id)
@@ -341,7 +525,9 @@ def adjust_bill_occurrence(
     occurrence = session.scalar(
         select(BillOccurrence)
         .options(joinedload(BillOccurrence.bill).joinedload(Bill.category),
-                 joinedload(BillOccurrence.bill).joinedload(Bill.subcategory))
+                 joinedload(BillOccurrence.bill).joinedload(Bill.subcategory),
+                 joinedload(BillOccurrence.category),
+                 joinedload(BillOccurrence.subcategory))
         .where(BillOccurrence.id == occurrence_id)
         .with_for_update(of=BillOccurrence)
     )
@@ -369,7 +555,9 @@ def pay_bill_occurrence(
     occurrence = session.scalar(
         select(BillOccurrence)
         .options(joinedload(BillOccurrence.bill).joinedload(Bill.category),
-                 joinedload(BillOccurrence.bill).joinedload(Bill.subcategory))
+                 joinedload(BillOccurrence.bill).joinedload(Bill.subcategory),
+                 joinedload(BillOccurrence.category),
+                 joinedload(BillOccurrence.subcategory))
         .where(BillOccurrence.id == occurrence_id)
         .with_for_update(of=BillOccurrence)
     )
@@ -391,9 +579,82 @@ def pay_bill_occurrence(
     occurrence.paid_amount = paid_amount
     occurrence.paid_date = paid_date
     occurrence.amount = paid_amount
+    occurrence.category = occurrence.bill.category
+    occurrence.subcategory = occurrence.bill.subcategory
+    occurrence.note = occurrence.bill.note
     occurrence.expense_id = expense.id
     commit(session)
     return BillOccurrenceRead.model_validate(occurrence)
+
+
+def update_paid_bill_occurrence(
+    session: Session,
+    occurrence_id: int,
+    due_date: date,
+    paid_date: date,
+    amount: Decimal,
+    note: str | None,
+    today: date,
+) -> BillOccurrenceRead:
+    if paid_date > today:
+        raise InvalidEntryError(
+            "Paid date cannot be in the future.",
+            field="paid_date",
+        )
+    bill_id = session.scalar(
+        select(BillOccurrence.bill_id).where(BillOccurrence.id == occurrence_id)
+    )
+    if bill_id is None:
+        raise NotFoundError("Bill occurrence does not exist.")
+    session.scalar(select(Bill.id).where(Bill.id == bill_id).with_for_update())
+    occurrence = session.scalar(
+        select(BillOccurrence)
+        .options(
+            joinedload(BillOccurrence.bill).joinedload(Bill.category),
+            joinedload(BillOccurrence.bill).joinedload(Bill.subcategory),
+            joinedload(BillOccurrence.category),
+            joinedload(BillOccurrence.subcategory),
+        )
+        .where(BillOccurrence.id == occurrence_id)
+        .with_for_update(of=BillOccurrence)
+    )
+    if occurrence is None:
+        raise NotFoundError("Bill occurrence does not exist.")
+    if occurrence.status != "paid":
+        raise ConflictError("Only paid bill occurrences can be corrected.")
+    bill = occurrence.bill
+    if (
+        bill.recurrence == "monthly"
+        and due_date != occurrence.due_date
+        and due_date >= bill.first_due_date
+        and due_date.replace(day=1) != _scheduled_month(occurrence)
+        and due_date == _due_date_for_month(due_date.year, due_date.month, bill.due_day)
+    ):
+        raise ConflictError("The due date conflicts with another recurring bill date.")
+    if session.scalar(
+        select(BillOccurrence.id).where(
+            BillOccurrence.bill_id == occurrence.bill_id,
+            BillOccurrence.id != occurrence.id,
+            BillOccurrence.due_date == due_date,
+        )
+    ):
+        raise ConflictError("The due date conflicts with another bill occurrence.")
+    if occurrence.original_due_date is None and occurrence.due_date != due_date:
+        occurrence.original_due_date = occurrence.due_date
+    occurrence.due_date = due_date
+    occurrence.paid_date = paid_date
+    occurrence.amount = amount
+    occurrence.paid_amount = amount
+    occurrence.note = note
+    if occurrence.expense_id is not None:
+        expense = session.get(Expense, occurrence.expense_id)
+        if expense is None:
+            raise ConflictError("The linked expense does not exist.")
+        expense.transaction_date = paid_date
+        expense.amount = amount
+        expense.note = note
+    commit(session)
+    return _bill_occurrence_read(occurrence, today)
 
 
 def _due_date_for_month(year: int, month: int, due_day: int | None) -> date:

@@ -1,0 +1,33 @@
+.bill-create {
+  margin-bottom: 1.25rem;
+}
+
+fieldset {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+label {
+  color: #587168;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+select,
+input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 2.5rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #b9c6bc;
+  border-radius: 0.35rem;
+}
+
+.button {
+  justify-self: start;
+}

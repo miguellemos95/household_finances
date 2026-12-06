@@ -382,6 +382,7 @@ describe('LedgerPage', () => {
       status: 'pending',
       paid_amount: null,
       paid_date: null,
+      category: { id: 1, name: 'Bills' }, subcategory: null, note: null,
     };
     flushLedger('2025-11', summary(), [BEAUTY_EXPENSE], [bill]);
     type(
@@ -738,7 +739,7 @@ describe('LedgerPage', () => {
 
     choose('#bill-recurrence', 1);
     type('#bill-due-date', '2025-12-20');
-    type('#bill-amount', '45.00');
+    type('#bill-amount', '45,00');
     choose('#bill-subcategory', 1);
     submitFormOf('#bill-amount');
 
@@ -800,6 +801,8 @@ describe('LedgerPage', () => {
         subcategory: { id: 15, name: 'Building Administration' }, note: 'Building maintenance',
       },
       due_date: '2025-11-20', amount: '45.00', status: 'pending', paid_amount: null, paid_date: null,
+      category: { id: 1, name: 'Bills' },
+      subcategory: { id: 15, name: 'Building Administration' }, note: 'Building maintenance',
     };
     request.flush(bill.bill);
     flushLedger('2025-11', summary(), [], [bill], categories);
@@ -865,6 +868,202 @@ describe('LedgerPage', () => {
     expect(element<HTMLSelectElement>('#bill-subcategory').value).toBe('');
   });
 
+  it('discards a bill draft after confirming a month change', () => {
+    flushLedger();
+    clickButton('Bills');
+    clickButton('Add bill');
+    type('#bill-due-date', '2025-11-25');
+    type('#bill-amount', '20.00');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    clickButton('Next');
+    flushLedger('2025-12', summary({ month: '2025-12' }), []);
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(element<HTMLInputElement>('#bill-amount').value).toBe('');
+    confirm.mockRestore();
+  });
+
+  it('opens expense edits in a populated dialog and sends a PATCH', () => {
+    flushLedger();
+    clickButton('Expenses');
+    clickButton('Edit');
+
+    const dialog = element<HTMLElement>('#expense-edit-dialog-title').closest('dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(element<HTMLInputElement>('#edit-expense-date').value).toBe('2025-11-03');
+    expect(element<HTMLInputElement>('#edit-expense-amount').value).toBe('12.36');
+    expect(element<HTMLInputElement>('#edit-expense-note').value).toBe('');
+
+    type('#edit-expense-amount', '14.25');
+    submitFormOf('#edit-expense-amount');
+    const request = http.expectOne(`${api}/expenses/7`);
+    expect(request.request.method).toBe('PATCH');
+    expect(request.request.body.amount).toBe('14.25');
+    request.flush({ ...BEAUTY_EXPENSE, amount: '14.25' });
+    flushLedger();
+
+    expect(page.textContent).toContain('Expense updated.');
+    expect(page.textContent).not.toContain('Expense recorded.');
+  });
+
+  it('protects expense edits while saving and clears errors when reopened', () => {
+    flushLedger();
+    clickButton('Expenses');
+    expect(page.querySelectorAll('#expense-date')).toHaveLength(1);
+    clickButton('Edit');
+    const dialog = element<HTMLElement>('#expense-edit-dialog-title').closest('dialog')!;
+    type('#edit-expense-amount', '14.25');
+    const beforeUnload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
+    submitFormOf('#edit-expense-amount');
+    const request = http.expectOne(`${api}/expenses/7`);
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    fixture.detectChanges();
+    expect(dialog.open).toBe(true);
+    request.flush(DATABASE_UNAVAILABLE, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    expect(dialog.textContent).toContain('The expense was not saved');
+    clickDialogButton('expense-edit-dialog-title', 'Close');
+    clickButton('Edit');
+    expect(dialog.textContent).not.toContain('The expense was not saved');
+    expect(element<HTMLInputElement>('#edit-expense-amount').value).toBe('12.36');
+  });
+
+  it('switches to the saved expense month without treating the saved edit as a draft', () => {
+    const confirm = vi.spyOn(window, 'confirm');
+    flushLedger();
+    clickButton('Expenses');
+    clickButton('Edit');
+    type('#edit-expense-date', '2025-10-30');
+    submitFormOf('#edit-expense-date');
+    http.expectOne(`${api}/expenses/7`).flush({
+      ...BEAUTY_EXPENSE,
+      transaction_date: '2025-10-30',
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    flushLedger('2025-10');
+    confirm.mockRestore();
+  });
+
+  it('uses one bill Edit dialog and grays paid bill fields', () => {
+    const bill: BillOccurrence = {
+      id: 9,
+      bill: {
+        id: 2,
+        recurrence: 'one_off',
+        first_due_date: '2025-11-20',
+        due_day: null,
+        default_amount: '45.00',
+        category: { id: 1, name: 'Bills' },
+        subcategory: { id: 1, name: 'Water' },
+        note: 'Water bill',
+      },
+      due_date: '2025-11-20',
+      amount: '45.00',
+      status: 'paid',
+      paid_amount: '45.00',
+      paid_date: '2025-11-15',
+      category: { id: 1, name: 'Bills' }, subcategory: { id: 1, name: 'Water' },
+      note: 'Water bill',
+    };
+    flushLedger('2025-11', summary(), [BEAUTY_EXPENSE], [bill]);
+    clickButton('Bills');
+    clickButton('Edit');
+
+    const dialog = element<HTMLElement>('#bill-edit-dialog-title').closest('dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(page.querySelector('#edit-bill-category')).toBeNull();
+    expect(element<HTMLSelectElement>('#edit-bill-subcategory').disabled).toBe(true);
+    expect(element<HTMLInputElement>('#edit-bill-paid-date').disabled).toBe(false);
+    expect(page.textContent).not.toContain('Edit paid bill');
+  });
+
+  it('allows correcting a paid bill without a historical subcategory', () => {
+    const bill: BillOccurrence = {
+      id: 9,
+      bill: {
+        id: 2, recurrence: 'one_off', first_due_date: '2025-11-10', due_day: null,
+        default_amount: '40.00', category: { id: 1, name: 'Bills' },
+        subcategory: null, note: null,
+      },
+      due_date: '2025-11-10', amount: '40.00', status: 'paid',
+      paid_amount: '40.00', paid_date: '2025-11-10',
+      category: { id: 1, name: 'Bills' }, subcategory: null, note: null,
+    };
+    flushLedger('2025-11', summary(), [], [bill]);
+    clickButton('Bills');
+    clickButton('Edit');
+    type('#edit-bill-note', 'Corrected');
+    submitFormOf('#edit-bill-note');
+    const request = http.expectOne(`${api}/bills/occurrences/9`);
+    expect(request.request.body.note).toBe('Corrected');
+    request.flush({ ...bill, note: 'Corrected' });
+    flushLedger('2025-11', summary(), [], [{ ...bill, note: 'Corrected' }]);
+  });
+
+  it('displays and edits paid occurrence snapshots, not current bill values', () => {
+    const bill: BillOccurrence = {
+      id: 9,
+      bill: {
+        id: 2, recurrence: 'monthly', first_due_date: '2025-10-20', due_day: 20,
+        default_amount: '50.00', category: { id: 1, name: 'Bills' },
+        subcategory: { id: 2, name: 'Electricity' }, note: 'New definition',
+      },
+      due_date: '2025-11-20', amount: '45.00', status: 'paid',
+      paid_amount: '45.00', paid_date: '2025-11-15',
+      category: { id: 1, name: 'Bills' }, subcategory: { id: 1, name: 'Water' },
+      note: 'Paid note',
+    };
+    flushLedger('2025-11', summary(), [], [bill]);
+    clickButton('Bills');
+    expect(element<HTMLElement>('.bill-card').textContent).toContain('Water');
+    expect(element<HTMLElement>('.bill-card').textContent).toContain('Paid note');
+    clickButton('Edit');
+    expect(element<HTMLInputElement>('#edit-bill-note').value).toBe('Paid note');
+    expect(element<HTMLSelectElement>('#edit-bill-subcategory').value).toBe('1');
+    const beforeUnload = new Event('beforeunload', { cancelable: true });
+    type('#edit-bill-note', 'Corrected');
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
+    submitFormOf('#edit-bill-note');
+    const request = http.expectOne(`${api}/bills/occurrences/9`);
+    expect(request.request.body.note).toBe('Corrected');
+    const dialog = element<HTMLElement>('#bill-edit-dialog-title').closest('dialog')!;
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    fixture.detectChanges();
+    expect(dialog.open).toBe(true);
+    request.flush({ ...bill, note: 'Corrected' });
+    flushLedger('2025-11', summary(), [], [{ ...bill, note: 'Corrected' }]);
+    expect(element<HTMLElement>('.bill-card').textContent).toContain('Corrected');
+  });
+
+  it('prefills bill definition date and default amount when editing a later occurrence', () => {
+    const bill: BillOccurrence = {
+      id: 9,
+      bill: {
+        id: 2, recurrence: 'monthly', first_due_date: '2025-10-20', due_day: 20,
+        default_amount: '50.00', category: { id: 1, name: 'Bills' },
+        subcategory: { id: 1, name: 'Water' }, note: null,
+      },
+      due_date: '2025-11-20', amount: '45.00', status: 'pending',
+      paid_amount: null, paid_date: null,
+      category: { id: 1, name: 'Bills' }, subcategory: { id: 1, name: 'Water' }, note: null,
+    };
+    flushLedger('2025-11', summary(), [], [bill]);
+    clickButton('Bills');
+    clickButton('Edit');
+    expect(element<HTMLInputElement>('#edit-bill-due-date').value).toBe('2025-10-20');
+    expect(element<HTMLInputElement>('#edit-bill-amount').value).toBe('50.00');
+    submitFormOf('#edit-bill-amount');
+    const request = http.expectOne(`${api}/bills/2`);
+    expect(request.request.body.due_date).toBe('2025-10-20');
+    expect(request.request.body.amount).toBe('50.00');
+    request.flush(bill.bill);
+    flushLedger('2025-11', summary(), [], [bill]);
+  });
+
   it('reports unavailable bill categories instead of submitting', () => {
     flushLedger('2025-11', summary(), [], [], CATEGORIES.filter((category) => category.id !== 1));
     clickButton('Bills');
@@ -894,6 +1093,7 @@ describe('LedgerPage', () => {
       status: 'pending',
       paid_amount: null,
       paid_date: null,
+      category: { id: 1, name: 'Bills' }, subcategory: null, note: null,
     };
     flushLedger('2025-11', summary(), [BEAUTY_EXPENSE], [bill]);
 
@@ -932,6 +1132,7 @@ describe('LedgerPage', () => {
       status: 'overdue',
       paid_amount: null,
       paid_date: null,
+      category: { id: 1, name: 'Bills' }, subcategory: null, note: null,
     };
     flushLedger('2025-11', summary(), [BEAUTY_EXPENSE], [bill]);
     clickButton('Mark paid');

@@ -298,40 +298,6 @@ th {
   border-radius: 0.35rem;
 }
 
-.bill-create {
-  margin-bottom: 1.25rem;
-}
-
-.bill-create fieldset {
-  display: grid;
-  gap: 0.65rem;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.bill-create label {
-  color: #587168;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.bill-create select,
-.bill-create input {
-  min-width: 0;
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 2.5rem;
-  padding: 0.55rem 0.65rem;
-  border: 1px solid #b9c6bc;
-  border-radius: 0.35rem;
-}
-
-.bill-create .button {
-  justify-self: start;
-}
-
 .bill-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
