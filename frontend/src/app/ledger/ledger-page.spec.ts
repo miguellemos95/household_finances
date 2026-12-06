@@ -902,6 +902,9 @@ describe('LedgerPage', () => {
     expect(request.request.body.amount).toBe('14.25');
     request.flush({ ...BEAUTY_EXPENSE, amount: '14.25' });
     flushLedger();
+
+    expect(page.textContent).toContain('Expense updated.');
+    expect(page.textContent).not.toContain('Expense recorded.');
   });
 
   it('protects expense edits while saving and clears errors when reopened', () => {

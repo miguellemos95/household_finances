@@ -72,7 +72,7 @@ export class LedgerPage implements OnInit {
   >;
   @ViewChildren('billPaidDate') private billPaidDates!: QueryList<ElementRef<HTMLInputElement>>;
   protected readonly section = signal<LedgerSection>('overview');
-  protected readonly expenseSaved = signal(false);
+  protected readonly expenseSavedMessage = signal<string | null>(null);
   protected readonly billSaving = signal(false);
   protected readonly sections: { id: LedgerSection; label: string }[] = [
     { id: 'overview', label: 'Overview' },
@@ -157,7 +157,7 @@ export class LedgerPage implements OnInit {
       return;
     }
     if (month !== this.month()) {
-      this.expenseSaved.set(false);
+      this.expenseSavedMessage.set(null);
       this.resetBillEntry();
     }
     this.month.set(month);
@@ -168,15 +168,15 @@ export class LedgerPage implements OnInit {
     this.selectMonth(shiftMonth(this.month(), offset));
   }
 
-  protected showExpenseMonth(expense: Expense): void {
+  protected showExpenseMonth(expense: Expense, successMessage = 'Expense recorded.'): void {
     this.expenseDialog?.nativeElement.close();
     this.selectMonth(expense.transaction_date.slice(0, 7));
-    this.expenseSaved.set(true);
+    this.expenseSavedMessage.set(successMessage);
   }
 
   protected openDialog(kind: EntryDialog): void {
     if (kind === 'expense') {
-      this.expenseSaved.set(false);
+      this.expenseSavedMessage.set(null);
       this.expenseDialog?.nativeElement.showModal();
     } else {
       this.billSaved.set(false);
@@ -369,8 +369,7 @@ export class LedgerPage implements OnInit {
   protected expenseEdited(expense: Expense): void {
     this.expenseEditing.set(null);
     this.expenseEditDialog?.nativeElement.close();
-    this.expenseSaved.set(true);
-    this.showExpenseMonth(expense);
+    this.showExpenseMonth(expense, 'Expense updated.');
   }
 
   protected openBillEdit(bill: BillOccurrence): void {

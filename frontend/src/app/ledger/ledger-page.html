@@ -210,8 +210,8 @@
           <h2 id="expenses-title">Expenses</h2>
           <button type="button" class="button" (click)="openDialog('expense')">Add expense</button>
         </div>
-        @if (expenseSaved()) {
-          <p class="notice notice-success" role="status">Expense recorded.</p>
+        @if (expenseSavedMessage(); as message) {
+          <p class="notice notice-success" role="status">{{ message }}</p>
         }
         <dialog
           #expenseDialog
