@@ -95,44 +95,13 @@
               Close
             </button>
           </div>
-          @if (billError(); as error) {
-            <p class="notice notice-error" role="alert">The bill was not saved. {{ error }}</p>
-          }
-          <form
+          <app-bill-form
             #billCreateForm
-            class="bill-create"
-            (submit)="
-              recordBill(billRecurrence, billDueDate, billAmount, billSubcategory, billNote);
-              $event.preventDefault()
-            "
-          >
-            <fieldset [disabled]="billSaving()">
-              <label for="bill-recurrence">Type</label>
-              <select id="bill-recurrence" #billRecurrence>
-                <option value="one_off">One-off</option>
-                <option value="monthly">Monthly recurring</option>
-              </select>
-              <label for="bill-due-date">Due date</label>
-              <input id="bill-due-date" type="date" #billDueDate />
-              <label for="bill-amount">Amount (EUR)</label>
-              <input id="bill-amount" type="text" inputmode="decimal" #billAmount />
-              <label for="bill-subcategory">Bill category</label>
-              <select id="bill-subcategory" #billSubcategory>
-                <option value="">Choose a bill category</option>
-                @for (subcategory of billSubcategories(); track subcategory.id) {
-                  <option [value]="subcategory.id">{{ subcategory.name }}</option>
-                }
-              </select>
-              <label for="bill-note">Note (optional, up to 50 characters)</label>
-              <input id="bill-note" type="text" #billNote />
-              @if (billSubcategories().length === 0) {
-                <p class="notice notice-error" role="alert">
-                  Bill categories are unavailable. Reload the ledger and try again.
-                </p>
-              }
-              <button type="submit" class="button">Add bill</button>
-            </fieldset>
-          </form>
+            [categories]="data.categories"
+            [saving]="billSaving()"
+            [failure]="billError()"
+            (submitted)="saveBill($event)"
+          />
         </dialog>
 
         <dialog
@@ -154,89 +123,14 @@
                 Close
               </button>
             </div>
-            @if (billError(); as error) {
-              <p class="notice notice-error" role="alert">The bill was not saved. {{ error }}</p>
-            }
-            <form
-              class="bill-create"
-              (submit)="
-                saveBillEdit(
-                  editBillRecurrence,
-                  editBillDueDate,
-                  editBillAmount,
-                  editBillSubcategory,
-                  editBillNote,
-                  editPaidDate
-                );
-                $event.preventDefault()
-              "
-            >
-              <fieldset [disabled]="billSaving()">
-                <label for="edit-bill-paid-date">Paid date</label>
-                <input
-                  id="edit-bill-paid-date"
-                  #editPaidDate
-                  type="date"
-                  [value]="bill.paid_date ?? today"
-                  [max]="today"
-                  [disabled]="bill.status !== 'paid'"
-                />
-                <label for="edit-bill-due-date">Due date</label>
-                <input
-                  id="edit-bill-due-date"
-                  #editBillDueDate
-                  type="date"
-                  [value]="bill.status === 'paid' ? bill.due_date : bill.bill.first_due_date"
-                />
-                <label for="edit-bill-recurrence">Type</label>
-                <select
-                  id="edit-bill-recurrence"
-                  #editBillRecurrence
-                  [value]="bill.bill.recurrence"
-                  [disabled]="bill.status === 'paid'"
-                >
-                  <option value="one_off">One-off</option>
-                  <option value="monthly">Monthly recurring</option>
-                </select>
-                <label for="edit-bill-amount">Amount (EUR)</label>
-                <input
-                  id="edit-bill-amount"
-                  #editBillAmount
-                  type="text"
-                  inputmode="decimal"
-                  [value]="bill.status === 'paid' ? bill.paid_amount : bill.bill.default_amount"
-                />
-                <label for="edit-bill-subcategory">Bill category</label>
-                <select
-                  id="edit-bill-subcategory"
-                  #editBillSubcategory
-                  [disabled]="bill.status === 'paid'"
-                >
-                  @if (bill.status === 'paid') {
-                    <option [value]="bill.subcategory?.id" selected>
-                      {{ bill.subcategory?.name ?? 'No bill category' }}
-                    </option>
-                  } @else {
-                    @for (subcategory of billSubcategories(); track subcategory.id) {
-                      <option
-                        [value]="subcategory.id"
-                        [selected]="subcategory.id === bill.bill.subcategory?.id"
-                      >
-                        {{ subcategory.name }}
-                      </option>
-                    }
-                  }
-                </select>
-                <label for="edit-bill-note">Note (optional, up to 50 characters)</label>
-                <input
-                  id="edit-bill-note"
-                  #editBillNote
-                  type="text"
-                  [value]="(bill.status === 'paid' ? bill.note : bill.bill.note) ?? ''"
-                />
-                <button type="submit" class="button">Save changes</button>
-              </fieldset>
-            </form>
+            <app-bill-form
+              #billEditForm
+              [categories]="data.categories"
+              [bill]="bill"
+              [saving]="billSaving()"
+              [failure]="billError()"
+              (submitted)="saveBill($event)"
+            />
           }
         </dialog>
 
@@ -337,7 +231,11 @@
               Close
             </button>
           </div>
-          <app-expense-form #expenseForm [categories]="data.categories" (recorded)="showExpenseMonth($event)" />
+          <app-expense-form
+            #expenseForm
+            [categories]="data.categories"
+            (recorded)="showExpenseMonth($event)"
+          />
         </dialog>
         <dialog
           #expenseEditDialog
@@ -348,7 +246,12 @@
         >
           <div class="dialog-heading">
             <h2 id="expense-edit-dialog-title">Edit expense</h2>
-            <button type="button" class="button button-quiet" [disabled]="expenseEditIsSaving()" (click)="closeExpenseEdit()">
+            <button
+              type="button"
+              class="button button-quiet"
+              [disabled]="expenseEditIsSaving()"
+              (click)="closeExpenseEdit()"
+            >
               Close
             </button>
           </div>
@@ -382,7 +285,11 @@
                   <td>{{ expense.note || '—' }}</td>
                   <td class="numeric">{{ expense.amount | currency: 'EUR' }}</td>
                   <td>
-                    <button type="button" class="button button-quiet" (click)="openExpenseEdit(expense)">
+                    <button
+                      type="button"
+                      class="button button-quiet"
+                      (click)="openExpenseEdit(expense)"
+                    >
                       Edit
                     </button>
                   </td>

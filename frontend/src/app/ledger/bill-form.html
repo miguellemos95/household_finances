@@ -1,0 +1,82 @@
+<form class="bill-create" [formGroup]="form" (ngSubmit)="submit()" novalidate>
+  <fieldset [disabled]="saving()">
+    @if (isEditing()) {
+      <label for="edit-bill-paid-date">Paid date</label>
+      <input id="edit-bill-paid-date" type="date" formControlName="paidDate" [max]="today" />
+      @if (isPaid() && form.controls.paidDate.invalid && form.controls.paidDate.touched) {
+        <p class="field-error">Enter a paid date that is not in the future.</p>
+      }
+    }
+
+    <label [for]="isEditing() ? 'edit-bill-due-date' : 'bill-due-date'">Due date</label>
+    <input
+      [id]="isEditing() ? 'edit-bill-due-date' : 'bill-due-date'"
+      type="date"
+      formControlName="dueDate"
+    />
+    @if (form.controls.dueDate.invalid && form.controls.dueDate.touched) {
+      <p class="field-error">Enter a due date.</p>
+    }
+
+    <label [for]="isEditing() ? 'edit-bill-recurrence' : 'bill-recurrence'">Type</label>
+    <select
+      [id]="isEditing() ? 'edit-bill-recurrence' : 'bill-recurrence'"
+      formControlName="recurrence"
+    >
+      <option value="one_off">One-off</option>
+      <option value="monthly">Monthly recurring</option>
+    </select>
+
+    <label [for]="isEditing() ? 'edit-bill-amount' : 'bill-amount'">Amount (EUR)</label>
+    <input
+      [id]="isEditing() ? 'edit-bill-amount' : 'bill-amount'"
+      type="text"
+      inputmode="decimal"
+      formControlName="amount"
+    />
+    @if (form.controls.amount.invalid && form.controls.amount.touched) {
+      <p class="field-error">Enter an amount greater than 0 with up to 2 decimals.</p>
+    }
+
+    <label [for]="isEditing() ? 'edit-bill-subcategory' : 'bill-subcategory'">
+      Bill subcategory
+    </label>
+    <select
+      [id]="isEditing() ? 'edit-bill-subcategory' : 'bill-subcategory'"
+      formControlName="subcategoryId"
+      [disabled]="isPaid()"
+    >
+      @if (isPaid()) {
+        <option [value]="bill()?.subcategory?.id ?? ''">
+          {{ bill()?.subcategory?.name ?? 'No bill category' }}
+        </option>
+      } @else {
+        <option value="">Choose a bill category</option>
+        @for (subcategory of subcategories(); track subcategory.id) {
+          <option [value]="subcategory.id">{{ subcategory.name }}</option>
+        }
+      }
+    </select>
+
+    <label [for]="isEditing() ? 'edit-bill-note' : 'bill-note'">
+      Note (optional, up to 50 characters)
+    </label>
+    <input [id]="isEditing() ? 'edit-bill-note' : 'bill-note'" type="text" formControlName="note" />
+    @if (form.controls.note.invalid && form.controls.note.touched) {
+      <p class="field-error">Note must be 50 characters or fewer.</p>
+    }
+
+    @if (!isEditing() && subcategories().length === 0) {
+      <p class="notice notice-error" role="alert">
+        Bill categories are unavailable. Reload the ledger and try again.
+      </p>
+    }
+    @if (validationError(); as error) {
+      <p class="notice notice-error" role="alert">{{ error }}</p>
+    }
+    @if (failure(); as error) {
+      <p class="notice notice-error" role="alert">The bill was not saved. {{ error }}</p>
+    }
+    <button type="submit" class="button">{{ isEditing() ? 'Save changes' : 'Add bill' }}</button>
+  </fieldset>
+</form>

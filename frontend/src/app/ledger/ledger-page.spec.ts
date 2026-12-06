@@ -739,7 +739,7 @@ describe('LedgerPage', () => {
 
     choose('#bill-recurrence', 1);
     type('#bill-due-date', '2025-12-20');
-    type('#bill-amount', '45.00');
+    type('#bill-amount', '45,00');
     choose('#bill-subcategory', 1);
     submitFormOf('#bill-amount');
 
@@ -866,6 +866,22 @@ describe('LedgerPage', () => {
     expect(element<HTMLElement>('#bill-dialog-title').closest('dialog')!.open).toBe(false);
     expect(element<HTMLInputElement>('#bill-amount').value).toBe('');
     expect(element<HTMLSelectElement>('#bill-subcategory').value).toBe('');
+  });
+
+  it('discards a bill draft after confirming a month change', () => {
+    flushLedger();
+    clickButton('Bills');
+    clickButton('Add bill');
+    type('#bill-due-date', '2025-11-25');
+    type('#bill-amount', '20.00');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    clickButton('Next');
+    flushLedger('2025-12', summary({ month: '2025-12' }), []);
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(element<HTMLInputElement>('#bill-amount').value).toBe('');
+    confirm.mockRestore();
   });
 
   it('opens expense edits in a populated dialog and sends a PATCH', () => {
@@ -1004,7 +1020,10 @@ describe('LedgerPage', () => {
     clickButton('Edit');
     expect(element<HTMLInputElement>('#edit-bill-note').value).toBe('Paid note');
     expect(element<HTMLSelectElement>('#edit-bill-subcategory').value).toBe('1');
+    const beforeUnload = new Event('beforeunload', { cancelable: true });
     type('#edit-bill-note', 'Corrected');
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
     submitFormOf('#edit-bill-note');
     const request = http.expectOne(`${api}/bills/occurrences/9`);
     expect(request.request.body.note).toBe('Corrected');
