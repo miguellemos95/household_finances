@@ -3,9 +3,10 @@
 ## Status and ticket
 
 Requirements and initial design approved on 2026-11-29. Registered issue
-[#25](https://github.com/miguellemos95/household_finances/issues/25) is open;
-implementation and verification are complete for the code in this workspace;
-the pull request and merge are pending.
+[#25](https://github.com/miguellemos95/household_finances/issues/25) was closed
+after implementation and verification completed. PR
+[#30](https://github.com/miguellemos95/household_finances/pull/30) merged on
+2026-12-06 and the issue was verified against `master`.
 
 ## Objective and scope
 
