@@ -145,6 +145,7 @@ def update_expense(
                 "A bill-payment expense category and subcategory cannot be changed.",
                 field="category_id",
             )
+        old_values = history_service.expense_values(expense)
         occurrence.paid_date = entry.transaction_date
         occurrence.amount = entry.amount
         occurrence.paid_amount = entry.amount
@@ -157,7 +158,7 @@ def update_expense(
             action="updated",
             entity_type="expense",
             entity_id=expense.id,
-            old_values=old_expense,
+            old_values=old_values,
             new_values=history_service.expense_values(expense),
             linked_entity_type="bill_occurrence",
             linked_entity_id=occurrence.id,
