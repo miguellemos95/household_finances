@@ -6,9 +6,13 @@ Requirements and initial design confirmed by the user on 2026-11-29.
 Issue [#23](https://github.com/miguellemos95/household_finances/issues/23)
 was merged to `master` in PR [#26](https://github.com/miguellemos95/household_finances/pull/26).
 Issue [#24](https://github.com/miguellemos95/household_finances/issues/24)
-is implemented and verified. PR [#27](https://github.com/miguellemos95/household_finances/pull/27)
-merged into the issue-23 feature branch, not `master`; PR #28 is to integrate the
-issue-24 changes into `master`. Keep issue #24 open until that integration is merged.
+was merged to `master` in PR [#28](https://github.com/miguellemos95/household_finances/pull/28)
+and closed after verifying the merged commit and acceptance criteria. PR
+[#27](https://github.com/miguellemos95/household_finances/pull/27) first merged
+to the issue-23 feature branch; PR #28 completed the required default-branch
+integration. The project workflow now explicitly treats non-default-branch
+merges as incomplete and requires a tracked default-branch integration before
+closing an issue.
 
 ## Objective and actors
 
