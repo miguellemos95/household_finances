@@ -193,3 +193,8 @@ class HistoryEventRead(ReadModel):
     new_values: HistoryValues | None
     linked_entity_type: str | None
     linked_entity_id: int | None
+
+
+class HistoryPage(ReadModel):
+    items: list[HistoryEventRead]
+    next_cursor: int | None

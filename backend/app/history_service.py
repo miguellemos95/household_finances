@@ -2,10 +2,13 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Bill, BillOccurrence, Expense, HistoryEvent
+
+DEFAULT_HISTORY_LIMIT = 10
+MAX_HISTORY_LIMIT = 25
 
 
 def _iso_date(value: date | None) -> str | None:
@@ -74,10 +77,37 @@ def record(
     ))
 
 
-def list_history(session: Session) -> Sequence[HistoryEvent]:
-    return session.scalars(
-        select(HistoryEvent).order_by(
+def list_history(
+    session: Session,
+    *,
+    limit: int = DEFAULT_HISTORY_LIMIT,
+    cursor: int | None = None,
+) -> tuple[Sequence[HistoryEvent], int | None]:
+    statement = select(HistoryEvent)
+
+    if cursor is not None:
+        cursor_event = session.scalars(
+            select(HistoryEvent).where(HistoryEvent.id == cursor)
+        ).first()
+        if cursor_event is None:
+            raise ValueError("Cursor does not identify a history event.")
+        statement = statement.where(
+            or_(
+                HistoryEvent.occurred_at < cursor_event.occurred_at,
+                and_(
+                    HistoryEvent.occurred_at == cursor_event.occurred_at,
+                    HistoryEvent.id < cursor_event.id,
+                ),
+            )
+        )
+
+    events = list(session.scalars(
+        statement.order_by(
             HistoryEvent.occurred_at.desc(),
             HistoryEvent.id.desc(),
-        )
-    ).all()
+        ).limit(limit + 1)
+    ).all())
+    has_more = len(events) > limit
+    page = events[:limit]
+    next_cursor = page[-1].id if has_more and page else None
+    return page, next_cursor

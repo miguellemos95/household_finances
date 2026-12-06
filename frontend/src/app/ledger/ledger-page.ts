@@ -148,8 +148,8 @@ export class LedgerPage implements OnInit {
   protected reload(): void {
     this.loads.next(this.month());
     this.api.getHistory().subscribe({
-      next: (history) => {
-        this.history.set(history);
+      next: (page) => {
+        this.history.set(page.items);
         this.historyLoadError.set(null);
       },
       error: (error: unknown) => {

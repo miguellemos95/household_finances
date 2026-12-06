@@ -1,7 +1,7 @@
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from threading import Barrier
 from unittest.mock import MagicMock
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from api_client import send
 from app.config import Settings
 from app.main import create_app
-from app.models import Bill, BillOccurrence, Category, Expense, Subcategory
+from app.models import Bill, BillOccurrence, Category, Expense, HistoryEvent, Subcategory
 from app.ledger_service import materialize_monthly_occurrences
 
 Api = Callable[..., Response]
@@ -1668,7 +1668,9 @@ def test_history_records_expense_creation_edit_and_bill_payment(api: Api) -> Non
 
     history = api("GET", "/history")
     assert history.status_code == 200
-    events = history.json()
+    page = history.json()
+    events = page["items"]
+    assert page["next_cursor"] is None
     assert any(
         event["action"] == "updated"
         and event["entity_type"] == "expense"
@@ -1690,3 +1692,61 @@ def test_history_records_expense_creation_edit_and_bill_payment(api: Api) -> Non
         and event["linked_entity_id"] is not None
         for event in events
     )
+
+
+def test_history_pagination_is_bounded_stable_and_has_continuation(
+    api: Api,
+    ledger_app: FastAPI,
+) -> None:
+    with Session(ledger_app.state.database_engine) as session:
+        timestamp = datetime(2025, 12, 1, 12, 0, tzinfo=timezone.utc)
+        session.add_all(
+            HistoryEvent(
+                occurred_at=timestamp,
+                action="created",
+                entity_type="expense",
+                entity_id=index,
+                old_values=None,
+                new_values={"amount": "1.00"},
+            )
+            for index in range(1, 31)
+        )
+        session.commit()
+
+    first = api("GET", "/history", params={"limit": 10})
+    assert first.status_code == 200
+    first_page = first.json()
+    assert len(first_page["items"]) == 10
+    assert first_page["next_cursor"] is not None
+
+    second = api(
+        "GET",
+        "/history",
+        params={"limit": 10, "cursor": first_page["next_cursor"]},
+    )
+    assert second.status_code == 200
+    second_page = second.json()
+    assert len(second_page["items"]) == 10
+    assert second_page["next_cursor"] is not None
+    assert {item["id"] for item in first_page["items"]}.isdisjoint(
+        {item["id"] for item in second_page["items"]}
+    )
+    assert [item["id"] for item in first_page["items"]] == sorted(
+        (item["id"] for item in first_page["items"]),
+        reverse=True,
+    )
+
+    maximum = api("GET", "/history", params={"limit": 25})
+    assert maximum.status_code == 200
+    assert len(maximum.json()["items"]) == 25
+
+    invalid_limit = api("GET", "/history", params={"limit": 26})
+    assert invalid_limit.status_code == 422
+    invalid_cursor = api("GET", "/history", params={"cursor": 999999})
+    assert invalid_cursor.status_code == 422
+
+
+def test_empty_history_page(api: Api) -> None:
+    response = api("GET", "/history")
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "next_cursor": None}

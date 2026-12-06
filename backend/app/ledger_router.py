@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.orm import Session
 
 from app import history_service, ledger_service
@@ -27,6 +27,7 @@ from app.schemas import (
     BillUpdate,
     ExpenseUpdate,
     HistoryEventRead,
+    HistoryPage,
     PaidBillOccurrenceUpdate,
 )
 
@@ -186,6 +187,21 @@ def update_paid_bill(
     )
 
 
-@router.get("/history", response_model=list[HistoryEventRead], response_model_exclude_none=True)
-def read_history(session: SessionDependency):
-    return history_service.list_history(session)
+@router.get("/history", response_model=HistoryPage)
+def read_history(
+    session: SessionDependency,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=history_service.MAX_HISTORY_LIMIT),
+    ] = history_service.DEFAULT_HISTORY_LIMIT,
+    cursor: Annotated[int | None, Query(ge=1)] = None,
+):
+    try:
+        items, next_cursor = history_service.list_history(
+            session,
+            limit=limit,
+            cursor=cursor,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return HistoryPage(items=items, next_cursor=next_cursor)
