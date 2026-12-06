@@ -339,6 +339,18 @@ th {
   text-transform: capitalize;
 }
 
+.bill-card-actions,
+.expense-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.expense-actions {
+  min-width: 10rem;
+}
+
 .bill-overdue .bill-status {
   color: #a13d30;
 }

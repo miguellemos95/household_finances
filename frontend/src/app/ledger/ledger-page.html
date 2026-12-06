@@ -154,12 +154,14 @@
                   </h3>
                   <span class="bill-status">{{ bill.status }}</span>
                 </div>
-                <button type="button" class="button button-quiet" (click)="openBillEdit(bill)">
-                  Edit
-                </button>
-                <button type="button" class="button button-quiet" (click)="deleteBill(bill)">
-                  Delete
-                </button>
+                <div class="bill-card-actions">
+                  <button type="button" class="button button-quiet" (click)="openBillEdit(bill)">
+                    Edit
+                  </button>
+                  <button type="button" class="button button-quiet" (click)="deleteBill(bill)">
+                    Delete
+                  </button>
+                </div>
                 <p>Due {{ bill.due_date | date: 'd MMM y' }}</p>
                 @if (bill.note) {
                   <p>Note: {{ bill.note }}</p>
@@ -294,20 +296,22 @@
                   <td>{{ expense.note || '—' }}</td>
                   <td class="numeric">{{ expense.amount | currency: 'EUR' }}</td>
                   <td>
-                    <button
-                      type="button"
-                      class="button button-quiet"
-                      (click)="openExpenseEdit(expense)"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      class="button button-quiet"
-                      (click)="deleteExpense(expense)"
-                    >
-                      Delete
-                    </button>
+                    <div class="expense-actions">
+                      <button
+                        type="button"
+                        class="button button-quiet"
+                        (click)="openExpenseEdit(expense)"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        class="button button-quiet"
+                        (click)="deleteExpense(expense)"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </td>
                 </tr>
               }

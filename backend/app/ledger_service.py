@@ -192,13 +192,18 @@ def delete_expense(session: Session, expense_id: int) -> Expense:
     if occurrence is not None:
         if occurrence.status != "paid":
             raise ConflictError("The bill-payment expense is not linked to a paid occurrence.")
+        bill = occurrence.bill
         occurrence.status = "pending"
         occurrence.paid_amount = None
         occurrence.paid_date = None
         occurrence.expense_id = None
-        occurrence.amount = occurrence.bill.default_amount
+        occurrence.amount = bill.default_amount
+        occurrence.category = bill.category
+        occurrence.subcategory = bill.subcategory
+        occurrence.note = bill.note
         if occurrence.original_due_date is not None:
             occurrence.due_date = occurrence.original_due_date
+            occurrence.original_due_date = None
 
     expense.deleted_at = datetime.now(timezone.utc)
     commit(session)

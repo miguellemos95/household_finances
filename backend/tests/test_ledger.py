@@ -1574,6 +1574,13 @@ def test_delete_paid_bill_expense_reopens_occurrence_atomically(
         "paid_date": "2025-11-12",
     })
     assert paid.status_code == 200
+    corrected = api("PATCH", f"/bills/occurrences/{occurrence['id']}", json={
+        "due_date": "2025-11-11",
+        "paid_date": "2025-11-12",
+        "amount": "55.00",
+        "note": "Corrected payment",
+    })
+    assert corrected.status_code == 200
     with Session(ledger_app.state.database_engine) as session:
         expense_id = session.get(BillOccurrence, occurrence["id"]).expense_id
     assert expense_id is not None
@@ -1582,8 +1589,11 @@ def test_delete_paid_bill_expense_reopens_occurrence_atomically(
     assert deleted.status_code == 200
     reopened = read_month(api, "/bills", "2025-11")[0]
     assert reopened["status"] == "overdue"
+    assert reopened["due_date"] == "2025-11-10"
+    assert reopened["amount"] == "40.00"
     assert reopened["paid_amount"] is None
     assert reopened["paid_date"] is None
+    assert reopened["note"] is None
     assert read_month(api, "/summary", "2025-11")["total_expenses"] == "0.00"
 
 
