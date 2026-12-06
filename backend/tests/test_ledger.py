@@ -1162,6 +1162,140 @@ def test_paid_occurrence_edit_synchronizes_linked_expense(
     assert expense.note == "Corrected"
 
 
+def test_expense_patch_updates_bill_payment_and_history(api: Api, ledger_app: FastAPI) -> None:
+    bill_category = category_reference(api, "Bills", "Water")
+    assert api(
+        "POST",
+        "/bills",
+        json={
+            "recurrence": "one_off",
+            "due_date": "2025-12-10",
+            "amount": "40.00",
+            **bill_category,
+        },
+    ).status_code == 201
+    occurrence = read_month(api, "/bills", "2025-12")[0]
+    assert api(
+        "POST",
+        f"/bills/occurrences/{occurrence['id']}/pay",
+        json={"paid_amount": "40.00", "paid_date": "2025-12-10"},
+    ).status_code == 200
+    with Session(ledger_app.state.database_engine) as session:
+        paid_occurrence = session.get(BillOccurrence, occurrence["id"])
+        assert paid_occurrence is not None
+        expense_id = paid_occurrence.expense_id
+        assert expense_id is not None
+
+    response = api(
+        "PATCH",
+        f"/expenses/{expense_id}",
+        json={
+            "transaction_date": "2025-12-11",
+            "amount": "42.50",
+            **bill_category,
+            "note": "Corrected through expense",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["amount"] == "42.50"
+
+    with Session(ledger_app.state.database_engine) as session:
+        linked_occurrence = session.get(BillOccurrence, occurrence["id"])
+        expense = session.get(Expense, expense_id)
+        assert linked_occurrence is not None
+        assert expense is not None
+        assert linked_occurrence.paid_date == date(2025, 12, 11)
+        assert linked_occurrence.amount == Decimal("42.50")
+        assert linked_occurrence.paid_amount == Decimal("42.50")
+        assert linked_occurrence.note == "Corrected through expense"
+        assert expense.transaction_date == date(2025, 12, 11)
+        assert expense.amount == Decimal("42.50")
+        assert expense.note == "Corrected through expense"
+        event = session.scalar(
+            select(HistoryEvent)
+            .where(
+                HistoryEvent.entity_type == "expense",
+                HistoryEvent.entity_id == expense_id,
+                HistoryEvent.action == "updated",
+            )
+            .order_by(HistoryEvent.id.desc())
+        )
+        assert event is not None
+        assert event.old_values["transaction_date"] == "2025-12-10"
+        assert event.old_values["amount"] == "40.00"
+        assert event.old_values["note"] is None
+        assert event.new_values["transaction_date"] == "2025-12-11"
+        assert event.new_values["amount"] == "42.50"
+        assert event.new_values["note"] == "Corrected through expense"
+        assert event.linked_entity_type == "bill_occurrence"
+        assert event.linked_entity_id == occurrence["id"]
+
+
+def test_expense_patch_commit_failure_rolls_back_bill_payment(
+    api: Api, ledger_app: FastAPI
+) -> None:
+    bill_category = category_reference(api, "Bills", "Water")
+    assert api(
+        "POST",
+        "/bills",
+        json={
+            "recurrence": "one_off",
+            "due_date": "2025-12-10",
+            "amount": "40.00",
+            **bill_category,
+        },
+    ).status_code == 201
+    occurrence = read_month(api, "/bills", "2025-12")[0]
+    assert api(
+        "POST",
+        f"/bills/occurrences/{occurrence['id']}/pay",
+        json={"paid_amount": "40.00", "paid_date": "2025-12-10"},
+    ).status_code == 200
+    with Session(ledger_app.state.database_engine) as session:
+        paid_occurrence = session.get(BillOccurrence, occurrence["id"])
+        assert paid_occurrence is not None
+        expense_id = paid_occurrence.expense_id
+        assert expense_id is not None
+
+    with failing_commits(ledger_app):
+        response = api(
+            "PATCH",
+            f"/expenses/{expense_id}",
+            json={
+                "transaction_date": "2025-12-11",
+                "amount": "42.50",
+                **bill_category,
+                "note": "Must not persist",
+            },
+        )
+    assert_sanitized_storage_failure(response)
+
+    with Session(ledger_app.state.database_engine) as session:
+        linked_occurrence = session.get(BillOccurrence, occurrence["id"])
+        expense = session.get(Expense, expense_id)
+        assert linked_occurrence is not None
+        assert expense is not None
+        assert linked_occurrence.paid_date == date(2025, 12, 10)
+        assert linked_occurrence.amount == Decimal("40.00")
+        assert linked_occurrence.paid_amount == Decimal("40.00")
+        assert linked_occurrence.note is None
+        assert expense.transaction_date == date(2025, 12, 10)
+        assert expense.amount == Decimal("40.00")
+        assert expense.note is None
+        failed_updates = session.scalars(
+            select(HistoryEvent).where(
+                HistoryEvent.entity_type == "expense",
+                HistoryEvent.entity_id == expense_id,
+                HistoryEvent.action == "updated",
+            )
+        ).all()
+        assert not any(
+            event.new_values is not None
+            and event.new_values.get("amount") == "42.50"
+            for event in failed_updates
+        )
+
+
 def test_switch_monthly_to_one_off_preserves_all_unpaid_occurrences(api: Api) -> None:
     water = category_reference(api, "Bills", "Water")
     response = api("POST", "/bills", json={

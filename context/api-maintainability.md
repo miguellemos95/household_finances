@@ -2,7 +2,7 @@
 
 ## Status
 
-Issue [#32](https://github.com/miguellemos95/household_finances/issues/32) is closed: PR [#36](https://github.com/miguellemos95/household_finances/pull/36) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue [#33](https://github.com/miguellemos95/household_finances/issues/33) is closed: PR [#38](https://github.com/miguellemos95/household_finances/pull/38) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue #34 is assigned to a separate coding session. Issue #35 requires design approval.
+Issue [#32](https://github.com/miguellemos95/household_finances/issues/32) is closed: PR [#36](https://github.com/miguellemos95/household_finances/pull/36) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue [#33](https://github.com/miguellemos95/household_finances/issues/33) is closed: PR [#38](https://github.com/miguellemos95/household_finances/pull/38) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue [#34](https://github.com/miguellemos95/household_finances/issues/34) implementation is complete on the topic branch pending PR review and merge. Issue #35 requires design approval.
 
 ## Objective
 
@@ -63,7 +63,9 @@ The merge commit `d90b2fb698e038aacd2c2a038d912faa63116060` is reachable from `o
 
 | Ticket | Scenario | Expected outcome | Actual outcome | Status |
 | --- | --- | --- | --- | --- |
-| #34 | PATCH a bill-linked expense; force commit failure | Linked records and history stay consistent; failed write is rolled back | Not run; fix pending | Not run |
+| #34 | PATCH a bill-linked expense | The occurrence and expense update consistently; history contains actual old/new values | Focused success test passed | Passed |
+| #34 | Force a commit failure after PATCHing a bill-linked expense | None of the occurrence, expense, or history changes persist; API reports storage failure | Focused rollback test passed | Passed |
+| #34 | Full backend regression (`python -m pytest --tb=short`) | Existing API behavior and migrations remain covered | 155 passed; 3 PostgreSQL-only concurrency tests skipped | Passed with skips |
 | #32 | Repeated/concurrent reads and SQL/commit inspection | Same results; no writes, write locks or commits | Concurrent SQLite API test passed | Passed |
 | #32 | Start date, missed months, leap/month-end dates, deleted bill | No occurrences before start; missing months generated once; deleted bill ignored | SQLite and PostgreSQL scheduler tests passed | Passed |
 | #32 | Long history and repeated scheduler run | Two SELECTs for a bill needing a new month; no generation on repeat | SQLite and PostgreSQL scheduler tests passed | Passed |
