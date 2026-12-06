@@ -17,6 +17,7 @@ from api_client import send
 from app.config import Settings
 from app.main import create_app
 from app.models import Bill, BillOccurrence, Category, Expense, Subcategory
+from app.ledger_service import materialize_monthly_occurrences
 
 Api = Callable[..., Response]
 
@@ -717,7 +718,9 @@ def test_one_off_bill_stays_unpaid_and_is_paid_once(api: Api) -> None:
     assert read_month(api, "/summary", "2025-12")["total_expenses"] == "43.25"
 
 
-def test_monthly_bill_generates_occurrences_and_adjusted_amount(api: Api) -> None:
+def test_monthly_bill_generates_occurrences_and_adjusted_amount(
+    api: Api, ledger_app: FastAPI
+) -> None:
     category = category_reference(api, "Bills", "Home Internet")
     created = api(
         "POST",
@@ -731,6 +734,8 @@ def test_monthly_bill_generates_occurrences_and_adjusted_amount(api: Api) -> Non
     )
     assert created.status_code == 201
 
+    with Session(ledger_app.state.database_engine) as session:
+        materialize_monthly_occurrences(session, date(2025, 11, 15))
     november = read_month(api, "/bills", "2025-11")
     assert any(
         item["due_date"] == "2025-11-30"
@@ -739,6 +744,8 @@ def test_monthly_bill_generates_occurrences_and_adjusted_amount(api: Api) -> Non
     )
     assert any(item["due_date"] == "2025-10-31" for item in november)
 
+    with Session(ledger_app.state.database_engine) as session:
+        materialize_monthly_occurrences(session, date(2025, 12, 15))
     december = read_month(api, "/bills", "2025-12")
     assert any(item["due_date"] == "2025-12-31" for item in december)
 
@@ -1461,40 +1468,39 @@ def test_edit_paid_occurrence_rejects_future_paid_date(api: Api) -> None:
     assert_invalid(response, "paid_date")
 
 
-def test_concurrent_bill_listing_generates_one_occurrence(api: Api, ledger_app: FastAPI) -> None:
-    if ledger_app.state.database_engine.dialect.name != "postgresql":
-        pytest.skip("Concurrent transaction test requires PostgreSQL.")
+def test_concurrent_bill_listing_is_read_only(api: Api, ledger_app: FastAPI) -> None:
     assert api("POST", "/bills", json={
         "recurrence": "monthly", "due_date": "2025-11-30",
         "amount": "40.00", **category_reference(api, "Bills", "Water"),
     }).status_code == 201
-    start = Barrier(2, timeout=10)
-    unlocked_reads = Barrier(2, timeout=10)
+    with Session(ledger_app.state.database_engine) as session:
+        assert materialize_monthly_occurrences(session, date(2025, 12, 15)) == 1
+        assert materialize_monthly_occurrences(session, date(2025, 12, 15)) == 0
 
-    def synchronize_unlocked_generation(conn, cursor, statement, parameters, context, executemany):
+    start = Barrier(2, timeout=10)
+    statements: list[str] = []
+
+    def record_statement(conn, cursor, statement, parameters, context, executemany):
         sql = statement.lower()
-        if sql.startswith("select") and "from bills " in sql:
-            conn.info["bill_generation_locked"] = "for update" in sql
-        if (
-            sql.startswith("select bill_occurrences.id")
-            and isinstance(parameters, dict)
-            and date(2025, 12, 30) in parameters.values()
-            and not conn.info.get("bill_generation_locked", False)
-        ):
-            unlocked_reads.wait()
+        statements.append(sql)
 
     def list_bills():
         start.wait()
         return api("GET", "/bills", params={"month": "2025-12"})
 
     engine = ledger_app.state.database_engine
-    event.listen(engine, "after_cursor_execute", synchronize_unlocked_generation)
+    event.listen(engine, "before_cursor_execute", record_statement)
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses = list(pool.map(lambda _: list_bills(), range(2)))
     finally:
-        event.remove(engine, "after_cursor_execute", synchronize_unlocked_generation)
+        event.remove(engine, "before_cursor_execute", record_statement)
     assert [response.status_code for response in responses] == [200, 200]
+    assert all(
+        not statement.lstrip().startswith(("insert", "update", "delete"))
+        and "for update" not in statement
+        for statement in statements
+    )
     for response in responses:
         december = [bill for bill in response.json() if bill["due_date"] == "2025-12-30"]
         assert len(december) == 1
