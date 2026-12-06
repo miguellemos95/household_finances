@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, false, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, JSON, Numeric, String, UniqueConstraint, false, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 NAME_LENGTH = 50
@@ -165,3 +165,21 @@ class BillOccurrence(Base):
     bill: Mapped[Bill] = relationship(back_populates="occurrences")
     category: Mapped[Category] = relationship()
     subcategory: Mapped[Subcategory | None] = relationship()
+
+
+class HistoryEvent(Base):
+    __tablename__ = "history_events"
+    __table_args__ = (
+        Index("ix_history_events_occurred_at", "occurred_at"),
+        Index("ix_history_events_entity", "entity_type", "entity_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    action: Mapped[str] = mapped_column(String(50))
+    entity_type: Mapped[str] = mapped_column(String(30))
+    entity_id: Mapped[int]
+    old_values: Mapped[dict | None] = mapped_column(JSON)
+    new_values: Mapped[dict | None] = mapped_column(JSON)
+    linked_entity_type: Mapped[str | None] = mapped_column(String(30))
+    linked_entity_id: Mapped[int | None]

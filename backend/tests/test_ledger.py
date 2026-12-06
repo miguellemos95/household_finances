@@ -1615,3 +1615,64 @@ def test_delete_expense_commit_failure_is_not_reported_as_success(
         expense = session.get(Expense, expense_id)
         assert expense is not None
         assert expense.deleted_at is None
+
+
+def test_history_records_expense_creation_edit_and_bill_payment(api: Api) -> None:
+    created = record_expense(
+        api,
+        "2025-11-03",
+        "12.36",
+        "Groceries",
+    )
+    assert created.status_code == 201
+    expense_id = created.json()["id"]
+
+    updated = api("PATCH", f"/expenses/{expense_id}", json={
+        "transaction_date": "2025-11-04",
+        "amount": "13.36",
+        **category_reference(api, "Groceries"),
+        "note": "Updated",
+    })
+    assert updated.status_code == 200
+
+    bill_category = category_reference(api, "Bills", "Water")
+    bill = api("POST", "/bills", json={
+        "recurrence": "one_off",
+        "due_date": "2025-11-10",
+        "amount": "40.00",
+        **bill_category,
+        "note": "Rent",
+    })
+    assert bill.status_code == 201
+    bill_id = bill.json()["id"]
+    occurrence_id = read_month(api, "/bills", "2025-11")[0]["id"]
+    paid = api("POST", f"/bills/occurrences/{occurrence_id}/pay", json={
+        "paid_amount": "40.00",
+        "paid_date": "2025-11-10",
+    })
+    assert paid.status_code == 200
+
+    history = api("GET", "/history")
+    assert history.status_code == 200
+    events = history.json()
+    assert any(
+        event["action"] == "updated"
+        and event["entity_type"] == "expense"
+        and event["entity_id"] == expense_id
+        and event["old_values"]["amount"] == "12.36"
+        and event["new_values"]["amount"] == "13.36"
+        for event in events
+    )
+    assert any(
+        event["action"] == "created"
+        and event["entity_type"] == "bill"
+        and event["entity_id"] == bill_id
+        for event in events
+    )
+    assert any(
+        event["action"] == "paid"
+        and event["entity_type"] == "bill_occurrence"
+        and event["linked_entity_type"] == "expense"
+        and event["linked_entity_id"] is not None
+        for event in events
+    )

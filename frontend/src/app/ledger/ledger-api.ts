@@ -118,6 +118,35 @@ export interface UpdatePaidBillOccurrence {
   note: string | null;
 }
 
+export interface HistoryValues {
+  transaction_date?: string;
+  amount?: string;
+  category_id?: number;
+  subcategory_id?: number | null;
+  note?: string | null;
+  recurrence?: string;
+  first_due_date?: string;
+  due_day?: number | null;
+  default_amount?: string;
+  due_date?: string;
+  status?: string;
+  paid_amount?: string | null;
+  paid_date?: string | null;
+  expense?: Record<string, unknown> | null;
+}
+
+export interface HistoryEvent {
+  id: number;
+  occurred_at: string;
+  action: string;
+  entity_type: string;
+  entity_id: number;
+  old_values: HistoryValues | null;
+  new_values: HistoryValues | null;
+  linked_entity_type: string | null;
+  linked_entity_id: number | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class LedgerApi {
   private readonly http = inject(HttpClient);
@@ -200,5 +229,9 @@ export class LedgerApi {
       paid_amount: paidAmount,
       paid_date: paidDate,
     });
+  }
+
+  getHistory(): Observable<HistoryEvent[]> {
+    return this.http.get<HistoryEvent[]>(`${this.baseUrl}/history`);
   }
 }

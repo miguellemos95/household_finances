@@ -39,6 +39,53 @@
   </nav>
 
   @if (visibleLedger(); as data) {
+    <div class="section-content" [hidden]="section() !== 'history'">
+      <section class="panel" aria-labelledby="history-title">
+        <h2 id="history-title">History</h2>
+        @if (historyLoadError(); as error) {
+          <p class="notice notice-error" role="alert">History could not be loaded. {{ error }}</p>
+        } @else if (history().length === 0) {
+          <p class="empty">No history events have been recorded.</p>
+        } @else {
+          <div class="history-list">
+            @for (event of history(); track event.id) {
+              <article class="history-event">
+                <div class="history-heading">
+                  <strong>{{ event.entity_type | titlecase }} #{{ event.entity_id }}</strong>
+                  <time [attr.datetime]="event.occurred_at">
+                    {{ event.occurred_at | date: 'd MMM y, HH:mm' }}
+                  </time>
+                </div>
+                <p class="history-action">{{ event.action | titlecase }}</p>
+                @if (event.linked_entity_type) {
+                  <p>
+                    Linked {{ event.linked_entity_type | titlecase }}
+                    #{{ event.linked_entity_id }}
+                  </p>
+                }
+                @if (event.old_values) {
+                  <dl class="history-values">
+                    <dt>Before</dt>
+                    @for (entry of (event.old_values | keyvalue); track entry.key) {
+                      <dd>{{ entry.key }}: {{ entry.value ?? 'None' }}</dd>
+                    }
+                  </dl>
+                }
+                @if (event.new_values) {
+                  <dl class="history-values">
+                    <dt>After</dt>
+                    @for (entry of (event.new_values | keyvalue); track entry.key) {
+                      <dd>{{ entry.key }}: {{ entry.value ?? 'None' }}</dd>
+                    }
+                  </dl>
+                }
+              </article>
+            }
+          </div>
+        }
+      </section>
+    </div>
+
     <div class="section-content" [hidden]="section() !== 'overview'">
       <dl class="summary">
         <div class="figure">

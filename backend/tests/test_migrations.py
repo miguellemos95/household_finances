@@ -31,6 +31,7 @@ def test_clean_database_is_migrated_to_the_latest_revision(
         "category_budgets",
         "bills",
         "bill_occurrences",
+        "history_events",
     } <= tables
 
 
@@ -149,6 +150,49 @@ def test_models_do_not_drift_from_migrations(
     alembic_config: Config,
 ) -> None:
     command.check(alembic_config)
+
+
+def test_history_migration_creates_only_current_state_baselines(
+    tmp_path, monkeypatch, alembic_config: Config
+) -> None:
+    database_url = f"sqlite+pysqlite:///{(tmp_path / 'history.db').as_posix()}"
+    monkeypatch.setenv("APP_DATABASE_URL", database_url)
+    command.upgrade(alembic_config, "0008_soft_deletion")
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        category_id = connection.exec_driver_sql(
+            "SELECT id FROM categories WHERE name = 'Groceries'"
+        ).scalar_one()
+        expense_id = connection.exec_driver_sql(
+            "INSERT INTO expenses (transaction_date, amount, category_id, subcategory_id) "
+            "VALUES ('2025-11-03', 12.36, ?, NULL) RETURNING id",
+            (category_id,),
+        ).scalar_one()
+        bill_category_id = connection.exec_driver_sql(
+            "SELECT id FROM categories WHERE is_bill_category"
+        ).scalar_one()
+        subcategory_id = connection.exec_driver_sql(
+            "SELECT id FROM subcategories WHERE category_id = ? LIMIT 1",
+            (bill_category_id,),
+        ).scalar_one()
+        bill_id = connection.exec_driver_sql(
+            "INSERT INTO bills "
+            "(recurrence, first_due_date, due_day, default_amount, category_id, subcategory_id) "
+            "VALUES ('one_off', '2025-12-10', NULL, 40.00, ?, ?) RETURNING id",
+            (bill_category_id, subcategory_id),
+        ).scalar_one()
+    command.upgrade(alembic_config, "head")
+    with engine.connect() as connection:
+        rows = connection.exec_driver_sql(
+            "SELECT action, entity_type, entity_id, old_values, new_values "
+            "FROM history_events ORDER BY entity_type, entity_id"
+        ).all()
+    assert [(row.action, row.entity_type, row.entity_id) for row in rows] == [
+        ("baseline", "bill", bill_id),
+        ("baseline", "expense", expense_id),
+    ]
+    assert all(row.old_values is None for row in rows)
+    engine.dispose()
 
 
 @pytest.mark.parametrize("existing", [False, True])
