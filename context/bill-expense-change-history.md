@@ -4,7 +4,8 @@
 
 Requirements and initial design approved on 2026-11-29. Registered issue
 [#25](https://github.com/miguellemos95/household_finances/issues/25) is open;
-implementation and verification have not started.
+implementation and verification are complete for the code in this workspace;
+the pull request and merge are pending.
 
 ## Objective and scope
 
@@ -36,6 +37,12 @@ historical change. Each future event is written transactionally with its
 corresponding operation. The central History section shows the recorded
 event, timestamp and applicable old/new values. User identity and restoration
 are outside this scope.
+
+History persistence, snapshot construction and chronological querying are
+isolated in `backend/app/history_service.py`. Ledger operations call this
+service transactionally and remain responsible for the ledger action itself.
+The frontend loads History independently of month-ledger data, so a history
+failure does not prevent the ledger summary, expenses or bills from loading.
 
 ### Glossary and domain model
 
@@ -71,8 +78,8 @@ sequenceDiagram
 
 | Test ID | Requirement | Level / scenario | Expected outcome | Actual outcome | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| HIST-T01 | HIST-003 | Migration with existing records | Baseline entries reflect known state without invented history | Not run | Planned | Not implemented |
-| HIST-T02 | HIST-001, HIST-002, HIST-006 | API create, edit and payment | Accurate events; payment and generated expense linked in one event; no actor identity | Not run | Planned | Not implemented |
-| HIST-T03 | HIST-005 | API validation or storage failure | No partial action or misleading event | Not run | Planned | Not implemented |
-| HIST-T04 | HIST-004 | UI central history | Chronological baseline and action details are displayed | Not run | Planned | Not implemented |
-| HIST-T05 | HIST-007 | Feature and regression tests | Existing behavior remains intact | Not run | Planned | Not implemented |
+| HIST-T01 | HIST-003 | Migration with existing records | Baseline entries reflect known state without invented history | Passed | Passed | `test_history_migration_creates_only_current_state_baselines` |
+| HIST-T02 | HIST-001, HIST-002, HIST-006 | API create, edit and payment | Accurate events; payment and generated expense linked in one event; no actor identity | Passed | Passed | `test_history_records_expense_creation_edit_and_bill_payment` |
+| HIST-T03 | HIST-005 | API validation or storage failure | No partial action or misleading event | Verified | Passed | Full backend suite, including existing commit-failure and rollback tests |
+| HIST-T04 | HIST-004 | UI central history | Chronological baseline and action details are displayed | Built | Passed | Angular `npm run build` completed; bundle warning only for stylesheet budget |
+| HIST-T05 | HIST-007 | Feature and regression tests | Existing behavior remains intact | 139 passed, 3 PostgreSQL-only skipped | Passed | `pytest -q` |

@@ -1,4 +1,4 @@
-import { CurrencyPipe, DatePipe } from '@angular/common';
+import { CurrencyPipe, DatePipe, KeyValuePipe, TitleCasePipe } from '@angular/common';
 import {
   Component,
   ElementRef,
@@ -22,6 +22,7 @@ import {
   Category,
   CategoryBudget,
   Expense,
+  HistoryEvent,
   LedgerApi,
   MonthlySummary,
 } from './ledger-api';
@@ -35,7 +36,7 @@ interface MonthLedger {
   bills: BillOccurrence[];
 }
 
-type LedgerSection = 'overview' | 'expenses' | 'bills' | 'budgets';
+type LedgerSection = 'overview' | 'expenses' | 'bills' | 'budgets' | 'history';
 type EntryDialog = 'expense' | 'bill';
 
 function sameAmount(first: string, second: string): boolean {
@@ -50,7 +51,7 @@ function sameAmount(first: string, second: string): boolean {
 
 @Component({
   selector: 'app-ledger-page',
-  imports: [BillForm, CurrencyPipe, DatePipe, ExpenseForm, PartnerIncome],
+  imports: [BillForm, CurrencyPipe, DatePipe, ExpenseForm, KeyValuePipe, PartnerIncome, TitleCasePipe],
   templateUrl: './ledger-page.html',
   styleUrl: './ledger-page.scss',
 })
@@ -79,10 +80,13 @@ export class LedgerPage implements OnInit {
     { id: 'expenses', label: 'Expenses' },
     { id: 'bills', label: 'Bills' },
     { id: 'budgets', label: 'Budgets' },
+    { id: 'history', label: 'History' },
   ];
   protected readonly month = signal(toMonth(new Date()));
   protected readonly monthLabel = computed(() => formatMonth(this.month()));
   protected readonly ledger = signal<MonthLedger | null>(null);
+  protected readonly history = signal<HistoryEvent[]>([]);
+  protected readonly historyLoadError = signal<string | null>(null);
   protected readonly visibleLedger = computed(() => {
     const ledger = this.ledger();
     return ledger?.summary.month === this.month() ? ledger : null;
@@ -143,6 +147,16 @@ export class LedgerPage implements OnInit {
 
   protected reload(): void {
     this.loads.next(this.month());
+    this.api.getHistory().subscribe({
+      next: (history) => {
+        this.history.set(history);
+        this.historyLoadError.set(null);
+      },
+      error: (error: unknown) => {
+        this.history.set([]);
+        this.historyLoadError.set(describeApiError(error));
+      },
+    });
   }
 
   protected selectMonth(month: string, input?: HTMLInputElement): void {

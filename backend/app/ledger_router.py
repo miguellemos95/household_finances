@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
-from app import ledger_service
+from app import history_service, ledger_service
 from app.database import get_session
 from app.months import Month
 from app.schemas import (
@@ -26,6 +26,7 @@ from app.schemas import (
     BillPay,
     BillUpdate,
     ExpenseUpdate,
+    HistoryEventRead,
     PaidBillOccurrenceUpdate,
 )
 
@@ -183,3 +184,8 @@ def update_paid_bill(
         change.note,
         today,
     )
+
+
+@router.get("/history", response_model=list[HistoryEventRead], response_model_exclude_none=True)
+def read_history(session: SessionDependency):
+    return history_service.list_history(session)

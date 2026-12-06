@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database import commit
 from app.errors import ConflictError, InvalidEntryError, NotFoundError
+from app import history_service
 from app.models import (
     Bill,
     BillOccurrence,
@@ -34,6 +35,7 @@ from app.schemas import (
 )
 
 ZERO = Decimal("0.00")
+
 
 
 def list_categories(session: Session) -> Sequence[Category]:
@@ -95,6 +97,15 @@ def record_expense(session: Session, entry: ExpenseCreate, today: date) -> Expen
         note=entry.note,
     )
     session.add(expense)
+    session.flush()
+    history_service.record(
+        session,
+        action="created",
+        entity_type="expense",
+        entity_id=expense.id,
+        old_values=None,
+        new_values=history_service.expense_values(expense),
+    )
     commit(session)
     return expense
 
@@ -141,6 +152,16 @@ def update_expense(
         expense.transaction_date = entry.transaction_date
         expense.amount = entry.amount
         expense.note = entry.note
+        history_service.record(
+            session,
+            action="updated",
+            entity_type="expense",
+            entity_id=expense.id,
+            old_values=old_expense,
+            new_values=history_service.expense_values(expense),
+            linked_entity_type="bill_occurrence",
+            linked_entity_id=occurrence.id,
+        )
         commit(session)
         return expense
 
@@ -150,11 +171,20 @@ def update_expense(
     if category.is_bill_category:
         raise InvalidEntryError("Bills cannot be recorded as manual expenses.", field="category_id")
     subcategory = _validate_subcategory(session, category, entry.subcategory_id)
+    old_values = history_service.expense_values(expense)
     expense.category = category
     expense.subcategory = subcategory
     expense.transaction_date = entry.transaction_date
     expense.amount = entry.amount
     expense.note = entry.note
+    history_service.record(
+        session,
+        action="updated",
+        entity_type="expense",
+        entity_id=expense.id,
+        old_values=old_values,
+        new_values=history_service.expense_values(expense),
+    )
     commit(session)
     return expense
 
@@ -376,6 +406,25 @@ def create_bill(
     )
     bill.occurrences.append(first_occurrence)
     session.add(bill)
+    session.flush()
+    history_service.record(
+        session,
+        action="created",
+        entity_type="bill",
+        entity_id=bill.id,
+        old_values=None,
+        new_values=history_service.bill_values(bill),
+    )
+    history_service.record(
+        session,
+        action="created",
+        entity_type="bill_occurrence",
+        entity_id=first_occurrence.id,
+        old_values=None,
+        new_values=history_service.occurrence_values(first_occurrence),
+        linked_entity_type="bill",
+        linked_entity_id=bill.id,
+    )
     commit(session)
     return bill
 
@@ -401,6 +450,7 @@ def update_bill(
     )
     if bill is None:
         raise NotFoundError("Bill does not exist.")
+    old_values = history_service.bill_values(bill)
     subcategory = session.get(Subcategory, entry.subcategory_id)
     if subcategory is None or subcategory.category_id != bill.category_id:
         raise InvalidEntryError(
@@ -460,6 +510,14 @@ def update_bill(
         occurrence.category = bill.category
         occurrence.subcategory = subcategory
         occurrence.note = entry.note
+    history_service.record(
+        session,
+        action="updated",
+        entity_type="bill",
+        entity_id=bill.id,
+        old_values=old_values,
+        new_values=history_service.bill_values(bill),
+    )
     commit(session)
     return bill
 
@@ -599,7 +657,18 @@ def adjust_bill_occurrence(
         raise NotFoundError("Bill occurrence does not exist.")
     if occurrence.status == "paid":
         raise ConflictError("A paid bill occurrence cannot be adjusted.")
+    old_values = history_service.occurrence_values(occurrence)
     occurrence.amount = amount
+    history_service.record(
+        session,
+        action="amount_adjusted",
+        entity_type="bill_occurrence",
+        entity_id=occurrence.id,
+        old_values=old_values,
+        new_values=history_service.occurrence_values(occurrence),
+        linked_entity_type="bill",
+        linked_entity_id=occurrence.bill_id,
+    )
     commit(session)
     return _bill_occurrence_read(occurrence, today)
 
@@ -631,6 +700,7 @@ def pay_bill_occurrence(
     if occurrence.status == "paid":
         raise ConflictError("Bill occurrence is already paid.")
 
+    old_values = history_service.occurrence_values(occurrence)
     expense = Expense(
         transaction_date=paid_date,
         amount=paid_amount,
@@ -648,6 +718,19 @@ def pay_bill_occurrence(
     occurrence.subcategory = occurrence.bill.subcategory
     occurrence.note = occurrence.bill.note
     occurrence.expense_id = expense.id
+    history_service.record(
+        session,
+        action="paid",
+        entity_type="bill_occurrence",
+        entity_id=occurrence.id,
+        old_values={**old_values, "expense": None},
+        new_values={
+            **history_service.occurrence_values(occurrence),
+            "expense": history_service.expense_values(expense),
+        },
+        linked_entity_type="expense",
+        linked_entity_id=expense.id,
+    )
     commit(session)
     return BillOccurrenceRead.model_validate(occurrence)
 
@@ -709,6 +792,8 @@ def update_paid_bill_occurrence(
         raise ConflictError("The due date conflicts with another bill occurrence.")
     if occurrence.original_due_date is None and occurrence.due_date != due_date:
         occurrence.original_due_date = occurrence.due_date
+    old_occurrence = history_service.occurrence_values(occurrence)
+    old_expense = None
     occurrence.due_date = due_date
     occurrence.paid_date = paid_date
     occurrence.amount = amount
@@ -718,9 +803,23 @@ def update_paid_bill_occurrence(
         expense = session.get(Expense, occurrence.expense_id)
         if expense is None:
             raise ConflictError("The linked expense does not exist.")
+        old_expense = history_service.expense_values(expense)
         expense.transaction_date = paid_date
         expense.amount = amount
         expense.note = note
+    history_service.record(
+        session,
+        action="updated",
+        entity_type="bill_occurrence",
+        entity_id=occurrence.id,
+        old_values={**old_occurrence, "expense": old_expense},
+        new_values={
+            **history_service.occurrence_values(occurrence),
+            "expense": history_service.expense_values(expense) if occurrence.expense_id is not None else None,
+        },
+        linked_entity_type="expense" if occurrence.expense_id is not None else None,
+        linked_entity_id=occurrence.expense_id,
+    )
     commit(session)
     return _bill_occurrence_read(occurrence, today)
 

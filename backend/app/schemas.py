@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
@@ -164,3 +164,32 @@ class PaidBillOccurrenceUpdate(BaseModel):
     paid_date: date
     amount: Amount
     note: Note | None = None
+
+
+class HistoryValues(BaseModel):
+    transaction_date: date | None = None
+    amount: str | None = None
+    category_id: int | None = None
+    subcategory_id: int | None = None
+    note: str | None = None
+    recurrence: str | None = None
+    first_due_date: date | None = None
+    due_day: int | None = None
+    default_amount: str | None = None
+    due_date: date | None = None
+    status: str | None = None
+    paid_amount: str | None = None
+    paid_date: date | None = None
+    expense: dict | None = None
+
+
+class HistoryEventRead(ReadModel):
+    id: int
+    occurred_at: datetime
+    action: str
+    entity_type: str
+    entity_id: int
+    old_values: HistoryValues | None
+    new_values: HistoryValues | None
+    linked_entity_type: str | None
+    linked_entity_id: int | None

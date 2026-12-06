@@ -131,6 +131,53 @@ h2 {
   color: #20352d;
 }
 
+.history-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.history-event {
+  padding: 1rem;
+  border: 1px solid #d5ded6;
+  border-radius: 0.5rem;
+}
+
+.history-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.history-heading time,
+.history-event p {
+  color: #587168;
+}
+
+.history-action {
+  margin: 0.25rem 0 0.75rem;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.history-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0 0;
+}
+
+.history-values dt {
+  grid-column: 1 / -1;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.history-values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .section-heading,
 .dialog-heading {
   display: flex;
