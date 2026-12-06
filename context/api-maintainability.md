@@ -2,7 +2,7 @@
 
 ## Status
 
-Issue [#32](https://github.com/miguellemos95/household_finances/issues/32) is closed: PR [#36](https://github.com/miguellemos95/household_finances/pull/36) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue [#33](https://github.com/miguellemos95/household_finances/issues/33) is closed: PR [#38](https://github.com/miguellemos95/household_finances/pull/38) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue [#34](https://github.com/miguellemos95/household_finances/issues/34) implementation is complete on the topic branch pending PR review and merge. Issue #35 requires design approval.
+Issue [#32](https://github.com/miguellemos95/household_finances/issues/32) is closed: PR [#36](https://github.com/miguellemos95/household_finances/pull/36) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue [#33](https://github.com/miguellemos95/household_finances/issues/33) is closed: PR [#38](https://github.com/miguellemos95/household_finances/pull/38) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue [#34](https://github.com/miguellemos95/household_finances/issues/34) is closed: PR [#41](https://github.com/miguellemos95/household_finances/pull/41) merged into `master` on 2026-12-06 and its acceptance criteria were verified. Issue #35 requires design approval.
 
 ## Objective
 
