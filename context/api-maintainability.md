@@ -2,7 +2,7 @@
 
 ## Status
 
-GitHub issues #32-#35 are registered. Issue #34 is assigned to a separate coding session. Issue #32 is in draft PR [#36](https://github.com/miguellemos95/household_finances/pull/36), awaiting user review. Issues #33 and #35 have design-approval gates before implementation.
+GitHub issues #32-#35 are registered. Issue #34 is assigned to a separate coding session. Issue #32 is in PR [#36](https://github.com/miguellemos95/household_finances/pull/36), awaiting user review. Issues #33 and #35 have design-approval gates before implementation.
 
 ## Objective
 
