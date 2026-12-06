@@ -1198,4 +1198,67 @@ describe('LedgerPage', () => {
     clickButton('Cancel');
     expect(page.textContent).toContain('Azul');
   });
+
+  it('cancels confirmed expense deletion and deletes only after confirmation', () => {
+    flushLedger();
+    clickButton('Expenses');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    clickButton('Delete');
+    expect(confirm).toHaveBeenCalledOnce();
+    http.expectNone(`${api}/expenses/7`);
+
+    confirm.mockReturnValue(true);
+    clickButton('Delete');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    http.expectOne({
+      method: 'DELETE',
+      url: `${api}/expenses/7`,
+    }).flush(BEAUTY_EXPENSE);
+    flushLedger('2025-11', summary({ total_expenses: '0.00', balance: '4053.50' }), []);
+
+    expect(page.textContent).toContain('Expense deleted.');
+    expect(page.textContent).toContain('No expenses recorded for November 2025.');
+    confirm.mockRestore();
+  });
+
+  it('deletes a bill after confirmation and reports API failures', () => {
+    const bill: BillOccurrence = {
+      id: 9,
+      bill: {
+        id: 2,
+        recurrence: 'one_off',
+        first_due_date: '2025-11-10',
+        due_day: null,
+        default_amount: '45.00',
+        category: { id: 1, name: 'Bills' },
+        subcategory: null,
+        note: null,
+      },
+      due_date: '2025-11-10',
+      amount: '45.00',
+      status: 'overdue',
+      paid_amount: null,
+      paid_date: null,
+      category: { id: 1, name: 'Bills' },
+      subcategory: null,
+      note: null,
+    };
+    flushLedger('2025-11', summary(), [BEAUTY_EXPENSE], [bill]);
+    clickButton('Bills');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    clickButton('Delete');
+    expect(confirm).toHaveBeenCalledOnce();
+    http.expectNone(`${api}/bills/2`);
+
+    confirm.mockReturnValue(true);
+    clickButton('Delete');
+    http.expectOne({
+      method: 'DELETE',
+      url: `${api}/bills/2`,
+    }).flush(DATABASE_UNAVAILABLE, { status: 503, statusText: 'Service Unavailable' });
+    fixture.detectChanges();
+
+    expect(page.textContent).toContain('The bill was not saved. Database is unavailable.');
+    confirm.mockRestore();
+  });
 });

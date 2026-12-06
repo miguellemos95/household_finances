@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 import calendar
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import ColumnElement, and_, func, select
@@ -112,6 +112,8 @@ def update_expense(
     )
     if expense is None:
         raise NotFoundError("Expense does not exist.")
+    if expense.deleted_at is not None:
+        raise NotFoundError("Expense does not exist.")
     if entry.transaction_date > today:
         raise InvalidEntryError(
             "Transaction date cannot be in the future.",
@@ -162,10 +164,45 @@ def list_expenses(session: Session, month: date) -> Sequence[Expense]:
         select(Expense)
         .join(Expense.category)
         .options(joinedload(Expense.category), joinedload(Expense.subcategory))
-        .where(_in_month(month), Category.is_bill_category.is_(False))
+        .where(
+            _in_month(month),
+            Expense.deleted_at.is_(None),
+            Category.is_bill_category.is_(False),
+        )
         .order_by(Expense.transaction_date.desc(), Expense.id.desc())
     )
     return session.scalars(statement).all()
+
+
+def delete_expense(session: Session, expense_id: int) -> Expense:
+    expense = session.scalar(
+        select(Expense)
+        .options(joinedload(Expense.category), joinedload(Expense.subcategory))
+        .where(Expense.id == expense_id)
+        .with_for_update(of=Expense)
+    )
+    if expense is None or expense.deleted_at is not None:
+        raise NotFoundError("Expense does not exist.")
+
+    occurrence = session.scalar(
+        select(BillOccurrence)
+        .where(BillOccurrence.expense_id == expense_id)
+        .with_for_update(of=BillOccurrence)
+    )
+    if occurrence is not None:
+        if occurrence.status != "paid":
+            raise ConflictError("The bill-payment expense is not linked to a paid occurrence.")
+        occurrence.status = "pending"
+        occurrence.paid_amount = None
+        occurrence.paid_date = None
+        occurrence.expense_id = None
+        occurrence.amount = occurrence.bill.default_amount
+        if occurrence.original_due_date is not None:
+            occurrence.due_date = occurrence.original_due_date
+
+    expense.deleted_at = datetime.now(timezone.utc)
+    commit(session)
+    return expense
 
 
 def record_income(session: Session, entry: IncomeCreate) -> Income:
@@ -203,7 +240,12 @@ def get_monthly_summary(session: Session, month: date) -> MonthlySummary:
         ZERO,
     )
     total_expenses = (
-        session.scalar(select(func.sum(Expense.amount)).where(_in_month(month))) or ZERO
+        session.scalar(
+            select(func.sum(Expense.amount)).where(
+                _in_month(month),
+                Expense.deleted_at.is_(None),
+            )
+        ) or ZERO
     )
     category_budgets = list_category_budgets(session, month)
     return MonthlySummary(
@@ -253,7 +295,7 @@ def list_category_budgets(session: Session, month: date) -> list[CategoryBudgetR
     }
     spent_rows = session.execute(
         select(Expense.category_id, func.sum(Expense.amount))
-        .where(_in_month(month))
+        .where(_in_month(month), Expense.deleted_at.is_(None))
         .group_by(Expense.category_id)
     ).all()
     spent = {category_id: amount for category_id, amount in spent_rows}
@@ -349,7 +391,7 @@ def update_bill(
             joinedload(Bill.category),
             joinedload(Bill.subcategory),
         )
-        .where(Bill.id == bill_id)
+        .where(Bill.id == bill_id, Bill.deleted_at.is_(None))
         .with_for_update(of=Bill)
     )
     if bill is None:
@@ -417,6 +459,20 @@ def update_bill(
     return bill
 
 
+def delete_bill(session: Session, bill_id: int) -> Bill:
+    bill = session.scalar(
+        select(Bill)
+        .options(joinedload(Bill.category), joinedload(Bill.subcategory))
+        .where(Bill.id == bill_id, Bill.deleted_at.is_(None))
+        .with_for_update(of=Bill)
+    )
+    if bill is None:
+        raise NotFoundError("Bill does not exist.")
+    bill.deleted_at = datetime.now(timezone.utc)
+    commit(session)
+    return bill
+
+
 def _reschedule_unpaid(
     session: Session, occurrences: list[BillOccurrence], schedule: list[date]
 ) -> None:
@@ -448,6 +504,7 @@ def list_bill_occurrences(
 ) -> list[BillOccurrenceRead]:
     bills = session.scalars(
         select(Bill)
+        .where(Bill.deleted_at.is_(None))
         .options(joinedload(Bill.category), joinedload(Bill.subcategory))
         .order_by(Bill.id)
         .with_for_update(of=Bill)
@@ -500,6 +557,7 @@ def list_bill_occurrences(
         )
         .join(Bill, BillOccurrence.bill_id == Bill.id)
         .where(
+            Bill.deleted_at.is_(None),
             (BillOccurrence.due_date.between(first_day, last_day))
             | (
                 (BillOccurrence.status != "paid")
@@ -528,7 +586,8 @@ def adjust_bill_occurrence(
                  joinedload(BillOccurrence.bill).joinedload(Bill.subcategory),
                  joinedload(BillOccurrence.category),
                  joinedload(BillOccurrence.subcategory))
-        .where(BillOccurrence.id == occurrence_id)
+        .join(Bill, BillOccurrence.bill_id == Bill.id)
+        .where(BillOccurrence.id == occurrence_id, Bill.deleted_at.is_(None))
         .with_for_update(of=BillOccurrence)
     )
     if occurrence is None:
@@ -558,7 +617,8 @@ def pay_bill_occurrence(
                  joinedload(BillOccurrence.bill).joinedload(Bill.subcategory),
                  joinedload(BillOccurrence.category),
                  joinedload(BillOccurrence.subcategory))
-        .where(BillOccurrence.id == occurrence_id)
+        .join(Bill, BillOccurrence.bill_id == Bill.id)
+        .where(BillOccurrence.id == occurrence_id, Bill.deleted_at.is_(None))
         .with_for_update(of=BillOccurrence)
     )
     if occurrence is None:
@@ -602,7 +662,9 @@ def update_paid_bill_occurrence(
             field="paid_date",
         )
     bill_id = session.scalar(
-        select(BillOccurrence.bill_id).where(BillOccurrence.id == occurrence_id)
+        select(BillOccurrence.bill_id)
+        .join(Bill, BillOccurrence.bill_id == Bill.id)
+        .where(BillOccurrence.id == occurrence_id, Bill.deleted_at.is_(None))
     )
     if bill_id is None:
         raise NotFoundError("Bill occurrence does not exist.")
@@ -615,7 +677,8 @@ def update_paid_bill_occurrence(
             joinedload(BillOccurrence.category),
             joinedload(BillOccurrence.subcategory),
         )
-        .where(BillOccurrence.id == occurrence_id)
+        .join(Bill, BillOccurrence.bill_id == Bill.id)
+        .where(BillOccurrence.id == occurrence_id, Bill.deleted_at.is_(None))
         .with_for_update(of=BillOccurrence)
     )
     if occurrence is None:

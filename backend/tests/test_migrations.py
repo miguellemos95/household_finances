@@ -34,6 +34,62 @@ def test_clean_database_is_migrated_to_the_latest_revision(
     } <= tables
 
 
+def test_soft_deletion_migration_preserves_rows(
+    tmp_path, monkeypatch, alembic_config: Config
+) -> None:
+    database_url = f"sqlite+pysqlite:///{(tmp_path / 'soft-delete.db').as_posix()}"
+    monkeypatch.setenv("APP_DATABASE_URL", database_url)
+    command.upgrade(alembic_config, "0007_editing")
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        category_id = connection.exec_driver_sql(
+            "SELECT id FROM categories WHERE name = 'Groceries'"
+        ).scalar_one()
+        expense_id = connection.exec_driver_sql(
+            "INSERT INTO expenses (transaction_date, amount, category_id, subcategory_id) "
+            "VALUES ('2025-11-03', 12.36, ?, NULL) RETURNING id",
+            (category_id,),
+        ).scalar_one()
+        bill_category_id = connection.exec_driver_sql(
+            "SELECT id FROM categories WHERE is_bill_category"
+        ).scalar_one()
+        subcategory_id = connection.exec_driver_sql(
+            "SELECT id FROM subcategories WHERE category_id = ? LIMIT 1",
+            (bill_category_id,),
+        ).scalar_one()
+        bill_id = connection.exec_driver_sql(
+            "INSERT INTO bills "
+            "(recurrence, first_due_date, due_day, default_amount, category_id, subcategory_id) "
+            "VALUES ('one_off', '2025-11-10', NULL, 40.00, ?, ?) RETURNING id",
+            (bill_category_id, subcategory_id),
+        ).scalar_one()
+    command.upgrade(alembic_config, "head")
+    with engine.connect() as connection:
+        assert "deleted_at" in {
+            column["name"] for column in inspect(connection).get_columns("expenses")
+        }
+        assert "deleted_at" in {
+            column["name"] for column in inspect(connection).get_columns("bills")
+        }
+        assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM expenses WHERE id = ? AND deleted_at IS NULL",
+            (expense_id,),
+        ).scalar_one() == 1
+        assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM bills WHERE id = ? AND deleted_at IS NULL",
+            (bill_id,),
+        ).scalar_one() == 1
+    command.downgrade(alembic_config, "0007_editing")
+    with engine.connect() as connection:
+        assert "deleted_at" not in {
+            column["name"] for column in inspect(connection).get_columns("expenses")
+        }
+        assert "deleted_at" not in {
+            column["name"] for column in inspect(connection).get_columns("bills")
+        }
+    engine.dispose()
+
+
 def test_editing_migration_backfills_occurrence_snapshots(
     tmp_path, monkeypatch, alembic_config: Config
 ) -> None:

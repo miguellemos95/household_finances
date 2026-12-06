@@ -92,6 +92,8 @@ export class LedgerPage implements OnInit {
   protected readonly budgetSaved = signal(false);
   protected readonly billError = signal<string | null>(null);
   protected readonly billSaved = signal(false);
+  protected readonly billDeletedMessage = signal<string | null>(null);
+  protected readonly expenseDeleteError = signal<string | null>(null);
   protected readonly expenseEditing = signal<Expense | null>(null);
   protected readonly billEditing = signal<BillOccurrence | null>(null);
   protected readonly billCategory = computed(() =>
@@ -372,6 +374,18 @@ export class LedgerPage implements OnInit {
     this.showExpenseMonth(expense, 'Expense updated.');
   }
 
+  protected deleteExpense(expense: Expense): void {
+    if (!window.confirm('Delete this expense? This cannot be undone in the app.')) return;
+    this.expenseDeleteError.set(null);
+    this.api.deleteExpense(expense.id).subscribe({
+      next: () => {
+        this.expenseSavedMessage.set('Expense deleted.');
+        this.reload();
+      },
+      error: (error: unknown) => this.expenseDeleteError.set(describeApiError(error)),
+    });
+  }
+
   protected openBillEdit(bill: BillOccurrence): void {
     this.billEditing.set(bill);
     this.billError.set(null);
@@ -383,6 +397,26 @@ export class LedgerPage implements OnInit {
     this.billEditing.set(null);
     this.billError.set(null);
     this.billEditDialog?.nativeElement.close();
+  }
+
+  protected deleteBill(bill: BillOccurrence): void {
+    if (
+      !window.confirm(
+        'Delete this bill? Its occurrences will be hidden, but existing paid expenses will remain.',
+      )
+    ) {
+      return;
+    }
+    this.billSaved.set(false);
+    this.billDeletedMessage.set(null);
+    this.billError.set(null);
+    this.api.deleteBill(bill.bill.id).subscribe({
+      next: () => {
+        this.billDeletedMessage.set('Bill deleted.');
+        this.reload();
+      },
+      error: (error: unknown) => this.billError.set(describeApiError(error)),
+    });
   }
 
   private finishBillCreate(): void {
