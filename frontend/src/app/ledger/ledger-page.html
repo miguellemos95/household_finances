@@ -72,6 +72,9 @@
         @if (billSaved()) {
           <p class="notice notice-success" role="status">Bill saved or marked paid.</p>
         }
+        @if (billDeletedMessage(); as message) {
+          <p class="notice notice-success" role="status">{{ message }}</p>
+        }
         @if (billError() && !billDialog.open) {
           @let error = billError();
           <p class="notice notice-error" role="alert">The bill was not saved. {{ error }}</p>
@@ -151,9 +154,14 @@
                   </h3>
                   <span class="bill-status">{{ bill.status }}</span>
                 </div>
-                <button type="button" class="button button-quiet" (click)="openBillEdit(bill)">
-                  Edit
-                </button>
+                <div class="bill-card-actions">
+                  <button type="button" class="button button-quiet" (click)="openBillEdit(bill)">
+                    Edit
+                  </button>
+                  <button type="button" class="button button-danger" (click)="deleteBill(bill)">
+                    Delete
+                  </button>
+                </div>
                 <p>Due {{ bill.due_date | date: 'd MMM y' }}</p>
                 @if (bill.note) {
                   <p>Note: {{ bill.note }}</p>
@@ -212,6 +220,9 @@
         </div>
         @if (expenseSavedMessage(); as message) {
           <p class="notice notice-success" role="status">{{ message }}</p>
+        }
+        @if (expenseDeleteError(); as error) {
+          <p class="notice notice-error" role="alert">The expense was not deleted. {{ error }}</p>
         }
         <dialog
           #expenseDialog
@@ -285,13 +296,22 @@
                   <td>{{ expense.note || '—' }}</td>
                   <td class="numeric">{{ expense.amount | currency: 'EUR' }}</td>
                   <td>
-                    <button
-                      type="button"
-                      class="button button-quiet"
-                      (click)="openExpenseEdit(expense)"
-                    >
-                      Edit
-                    </button>
+                    <div class="expense-actions">
+                      <button
+                        type="button"
+                        class="button button-quiet"
+                        (click)="openExpenseEdit(expense)"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        class="button button-danger"
+                        (click)="deleteExpense(expense)"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </td>
                 </tr>
               }

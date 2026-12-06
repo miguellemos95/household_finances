@@ -1,7 +1,7 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, Numeric, String, UniqueConstraint, false, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, false, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 NAME_LENGTH = 50
@@ -66,6 +66,7 @@ class Expense(Base):
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
     subcategory_id: Mapped[int | None] = mapped_column(ForeignKey("subcategories.id"))
     note: Mapped[str | None] = mapped_column(String(NOTE_LENGTH))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     category: Mapped[Category] = relationship()
     subcategory: Mapped[Subcategory | None] = relationship()
 
@@ -118,6 +119,7 @@ class Bill(Base):
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
     subcategory_id: Mapped[int | None] = mapped_column(ForeignKey("subcategories.id"))
     note: Mapped[str | None] = mapped_column(String(NOTE_LENGTH))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     category: Mapped[Category] = relationship()
     subcategory: Mapped[Subcategory | None] = relationship()
     occurrences: Mapped[list["BillOccurrence"]] = relationship(

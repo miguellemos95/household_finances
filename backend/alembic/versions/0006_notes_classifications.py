@@ -53,5 +53,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_column("bills", "note")
-    op.drop_column("expenses", "note")
+    with op.batch_alter_table("bills") as batch:
+        batch.drop_constraint("ck_bills_note_length", type_="check")
+        batch.drop_column("note")
+    with op.batch_alter_table("expenses") as batch:
+        batch.drop_constraint("ck_expenses_note_length", type_="check")
+        batch.drop_column("note")

@@ -1500,3 +1500,118 @@ def test_concurrent_bill_listing_generates_one_occurrence(api: Api, ledger_app: 
         assert len(december) == 1
         assert december[0]["amount"] == "40.00"
     assert responses[0].json() == responses[1].json()
+
+
+def test_delete_expense_excludes_it_from_lists_totals_and_budgets(api: Api) -> None:
+    response = api("POST", "/expenses", json={
+        "transaction_date": "2025-11-03",
+        "amount": "12.36",
+        "category_id": category_reference(api, "Beauty", "Hairdresser")["category_id"],
+        "subcategory_id": category_reference(api, "Beauty", "Hairdresser")["subcategory_id"],
+        "note": "Remove me",
+    })
+    assert response.status_code == 201
+    expense_id = response.json()["id"]
+
+    delete = api("DELETE", f"/expenses/{expense_id}")
+    assert delete.status_code == 200
+    assert read_month(api, "/expenses", "2025-11") == []
+    summary = read_month(api, "/summary", "2025-11")
+    assert summary["total_expenses"] == "0.00"
+    beauty = next(
+        item for item in summary["category_budgets"]
+        if item["category"]["name"] == "Beauty"
+    )
+    assert beauty["spent"] == "0.00"
+
+    missing = api("DELETE", f"/expenses/{expense_id}")
+    assert missing.status_code == 404
+
+
+def test_delete_bill_hides_occurrences_but_keeps_generated_expense(api: Api) -> None:
+    water = category_reference(api, "Bills", "Water")
+    bill = api("POST", "/bills", json={
+        "recurrence": "one_off",
+        "due_date": "2025-11-10",
+        "amount": "40.00",
+        **water,
+    })
+    assert bill.status_code == 201
+    bill_id = bill.json()["id"]
+    occurrence = read_month(api, "/bills", "2025-11")[0]
+    paid = api("POST", f"/bills/occurrences/{occurrence['id']}/pay", json={
+        "paid_amount": "40.00",
+        "paid_date": "2025-11-12",
+    })
+    assert paid.status_code == 200
+
+    deleted = api("DELETE", f"/bills/{bill_id}")
+    assert deleted.status_code == 200
+    assert read_month(api, "/bills", "2025-11") == []
+    assert read_month(api, "/expenses", "2025-11") == []
+    summary = read_month(api, "/summary", "2025-11")
+    assert summary["total_expenses"] == "40.00"
+    bills = next(
+        item for item in summary["category_budgets"]
+        if item["category"]["name"] == "Bills"
+    )
+    assert bills["spent"] == "40.00"
+
+
+def test_delete_paid_bill_expense_reopens_occurrence_atomically(
+    api: Api, ledger_app: FastAPI
+) -> None:
+    bill = api("POST", "/bills", json={
+        "recurrence": "one_off",
+        "due_date": "2025-11-10",
+        "amount": "40.00",
+        **category_reference(api, "Bills", "Water"),
+    })
+    assert bill.status_code == 201
+    occurrence = read_month(api, "/bills", "2025-11")[0]
+    paid = api("POST", f"/bills/occurrences/{occurrence['id']}/pay", json={
+        "paid_amount": "40.00",
+        "paid_date": "2025-11-12",
+    })
+    assert paid.status_code == 200
+    corrected = api("PATCH", f"/bills/occurrences/{occurrence['id']}", json={
+        "due_date": "2025-11-11",
+        "paid_date": "2025-11-12",
+        "amount": "55.00",
+        "note": "Corrected payment",
+    })
+    assert corrected.status_code == 200
+    with Session(ledger_app.state.database_engine) as session:
+        expense_id = session.get(BillOccurrence, occurrence["id"]).expense_id
+    assert expense_id is not None
+
+    deleted = api("DELETE", f"/expenses/{expense_id}")
+    assert deleted.status_code == 200
+    reopened = read_month(api, "/bills", "2025-11")[0]
+    assert reopened["status"] == "overdue"
+    assert reopened["due_date"] == "2025-11-10"
+    assert reopened["amount"] == "40.00"
+    assert reopened["paid_amount"] is None
+    assert reopened["paid_date"] is None
+    assert reopened["note"] is None
+    assert read_month(api, "/summary", "2025-11")["total_expenses"] == "0.00"
+
+
+def test_delete_expense_commit_failure_is_not_reported_as_success(
+    api: Api, ledger_app: FastAPI
+) -> None:
+    response = api("POST", "/expenses", json={
+        "transaction_date": "2025-11-03",
+        "amount": "12.36",
+        **category_reference(api, "Beauty", "Hairdresser"),
+        "note": None,
+    })
+    assert response.status_code == 201
+    expense_id = response.json()["id"]
+    with failing_commits(ledger_app):
+        deleted = api("DELETE", f"/expenses/{expense_id}")
+    assert_sanitized_storage_failure(deleted)
+    with Session(ledger_app.state.database_engine) as session:
+        expense = session.get(Expense, expense_id)
+        assert expense is not None
+        assert expense.deleted_at is None
