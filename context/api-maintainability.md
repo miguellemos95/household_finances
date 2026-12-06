@@ -2,7 +2,7 @@
 
 ## Status
 
-GitHub issues #32-#35 are registered. Issue #34 is assigned to a separate coding session. Issue #32 is under revision in PR [#36](https://github.com/miguellemos95/household_finances/pull/36); it is not yet verified for merge. Issues #33 and #35 have design-approval gates before implementation.
+GitHub issues #32-#35 are registered. Issue #34 is assigned to a separate coding session. Issue #32 is in draft PR [#36](https://github.com/miguellemos95/household_finances/pull/36), awaiting user review. Issues #33 and #35 have design-approval gates before implementation.
 
 ## Objective
 
@@ -48,7 +48,7 @@ Atomicity is per transaction, not automatically per entire HTTP request. A servi
 | #32 | Startup, midnight scheduling and storage error | Run at startup, wait until midnight, log failures and retry | SQLite and PostgreSQL lifecycle tests passed | Passed |
 | #32 | Upgrade existing database | Preserve existing bills; null watermark requests catch-up; downgrade removes the column | SQLite migration test and PostgreSQL `alembic check` passed | Passed |
 | #32 | Full backend regression (`python -m pytest --tb=short`) | Existing behavior and migrations remain covered | SQLite: 151 passed, 3 PostgreSQL-only tests skipped. PostgreSQL: 154 passed. | Passed |
-| #32 | Future-month notice and frontend regression | Explain that only saved future bill occurrences are shown | Notice test passed; full frontend suite failed on unflushed `/history` requests in the unchanged base fixture | Notice passed; regression failed |
+| #32 | Future-month notice and frontend regression | Explain that only saved future bill occurrences are shown; frontend regression passes | Initial suite failed on unflushed `/history` requests in the base fixture. After correcting the fixture, `npm test -- --watch=false` passed: 74 tests. | Passed after fixture fix |
 | #32 | Frontend production build | Build succeeds | `npm run build` passed with a pre-existing SCSS budget warning | Passed with warning |
 | #33 | First/next/empty page and invalid pagination inputs | Bounded, stable pages; standard validation error | Not run; contract pending | Not run |
 | #35 | Backend regression after service-only refactor | Existing API behavior and error handling are unchanged | Not run; design pending | Not run |
