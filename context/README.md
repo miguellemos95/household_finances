@@ -19,6 +19,7 @@ Project rules registered at the user's request. Household requirements and initi
 | NFR-002 | Testability | Make implementations testable and include tests for every implementation. |
 | NFR-003 | Consistency | Prevent drift between agreed requirements, architecture, code, tests, and context documentation. |
 | NFR-004 | Error handling | Include application error-handling scenarios in the consolidated test table; infrastructure failover is not currently in scope. |
+| NFR-005 | Documentation timing | Add or update relevant project documentation in the same implementation request and pull request; do not defer implementation documentation to a separate request. |
 
 Feature-level requirements are tracked in [Personal Expense Tracking](personal-expense-tracking.md). The user has not requested elevated security or privacy requirements. Access model, deployment, accessibility expectations, and other applicable non-functional requirements remain to be clarified rather than assumed.
 
