@@ -83,6 +83,14 @@ def update_expense(
     return ledger_service.update_expense(session, expense_id, change, today)
 
 
+@router.delete("/expenses/{expense_id}", response_model=ExpenseRead)
+def delete_expense(
+    expense_id: Annotated[int, Path(ge=1, le=MAX_ENTITY_ID)],
+    session: SessionDependency,
+):
+    return ledger_service.delete_expense(session, expense_id)
+
+
 @router.post("/incomes", response_model=IncomeRead, status_code=201)
 def create_income(entry: IncomeCreate, session: SessionDependency):
     return ledger_service.record_income(session, entry)
@@ -122,6 +130,14 @@ def update_bill(
     session: SessionDependency,
 ):
     return ledger_service.update_bill(session, bill_id, change)
+
+
+@router.delete("/bills/{bill_id}", response_model=BillRead)
+def delete_bill(
+    bill_id: Annotated[int, Path(ge=1, le=MAX_ENTITY_ID)],
+    session: SessionDependency,
+):
+    return ledger_service.delete_bill(session, bill_id)
 
 
 @router.get("/bills", response_model=list[BillOccurrenceRead])

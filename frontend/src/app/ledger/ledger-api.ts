@@ -143,6 +143,10 @@ export class LedgerApi {
     return this.http.patch<Expense>(`${this.baseUrl}/expenses/${id}`, expense);
   }
 
+  deleteExpense(id: number): Observable<Expense> {
+    return this.http.delete<Expense>(`${this.baseUrl}/expenses/${id}`);
+  }
+
   recordIncome(income: NewIncome): Observable<unknown> {
     return this.http.post(`${this.baseUrl}/incomes`, income);
   }
@@ -169,6 +173,10 @@ export class LedgerApi {
 
   updateBill(id: number, bill: UpdateBill): Observable<Bill> {
     return this.http.patch<Bill>(`${this.baseUrl}/bills/${id}`, bill);
+  }
+
+  deleteBill(id: number): Observable<Bill> {
+    return this.http.delete<Bill>(`${this.baseUrl}/bills/${id}`);
   }
 
   updatePaidBillOccurrence(
