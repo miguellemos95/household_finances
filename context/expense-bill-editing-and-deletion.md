@@ -3,9 +3,12 @@
 ## Status
 
 Requirements and initial design confirmed by the user on 2026-11-29.
-Issues [#23](https://github.com/miguellemos95/household_finances/issues/23)
-and [#24](https://github.com/miguellemos95/household_finances/issues/24) are
-open. The user intends to use a separate session for each issue. Issue #23 is in verification; issue #24 implementation is complete and verification passed, with PR pending.
+Issue [#23](https://github.com/miguellemos95/household_finances/issues/23)
+was merged to `master` in PR [#26](https://github.com/miguellemos95/household_finances/pull/26).
+Issue [#24](https://github.com/miguellemos95/household_finances/issues/24)
+is implemented and verified. PR [#27](https://github.com/miguellemos95/household_finances/pull/27)
+merged into the issue-23 feature branch, not `master`; PR #28 is to integrate the
+issue-24 changes into `master`. Keep issue #24 open until that integration is merged.
 
 ## Objective and actors
 
@@ -173,7 +176,7 @@ The results below distinguish passing checks from remaining verification gaps.
 | EBD-T01 | AC 1 | API: edit manual expense fields | Updated fields persist and appear in the ledger | Manual expense edit, invalid bill-category edit, and missing-ID behavior passed | Passed | `pytest -q tests/test_ledger.py -k "manual_expense_can_be_edited or edit_manual_expense_missing"` |
 | EBD-T02 | AC 2-3 | API/UI: edit bill and unpaid/paid occurrences | Unpaid values update; paid history is preserved; linked expense remains synchronized | Snapshot display, first-date prefill, monthly-to-one-off, and overlapping reschedules passed after fixes | Passed | `test_switch_monthly_to_one_off_preserves_all_unpaid_occurrences`, `test_monthly_reschedule_handles_dates_overlapping_existing_occurrences`, Angular ledger tests |
 | EBD-T03 | AC 3 | API/UI: edit paid occurrence or linked expense | Allowed fields synchronize; category/subcategory cannot be changed | Synchronization and historical snapshot UI tests passed; simulated paid-edit commit failure rolled back both records on SQLite and PostgreSQL | Passed | `test_paid_occurrence_edit_synchronizes_linked_expense`, `test_paid_occurrence_edit_commit_failure_rolls_back_both_records`, Angular ledger tests |
-| EBD-T04 | AC 4-6 | API/UI: soft-delete expenses and bills | Normal lists/totals exclude deleted rows; bill deletion preserves generated expenses; deleted payment expenses reopen their occurrences | DELETE endpoints, filters, linked-occurrence reopen and Angular confirmation/delete flows passed | Passed | Focused backend tests: 4 passed; Angular: 73 passed; production build passed |
+| EBD-T04 | AC 4-6 | API/UI: soft-delete expenses and bills | Normal lists/totals exclude deleted rows; bill deletion preserves generated expenses; deleted payment expenses reopen their occurrences | DELETE endpoints, filtering, bill-expense preservation, restored occurrence values, and Angular confirmation/destructive button styling passed | Passed | Full backend: 137 passed, 3 PostgreSQL-only concurrency tests skipped; Angular: 73 passed; production build passed |
 | EBD-T05 | AC 7 | API: missing ID, invalid input, persistence failure and concurrent corrections | Explicit error; linked records remain consistent and no partial change is committed | Missing expense, invalid category, conflict, failed-commit rollback and concurrent paid-correction checks passed | Passed | Focused edit and concurrency tests; PostgreSQL run |
 | EBD-T06 | AC 8 | Migration and regression tests | Existing data and create/list/payment behavior remain valid | SQLite: 131 passed, 3 PostgreSQL-only tests skipped; isolated PostgreSQL: 134 passed; Angular: 71 passed; production build passed. Later focused runs passed paid-edit rollback on both databases and SQLite migration-constraint checks. | Passed | `pytest -q`; `npm test -- --watch=false`; `npm run build` |
 | EBD-T07 | AC 2-3, 8 | UI edit dialogs | One populated bill Edit dialog; paid uneditable fields disabled; snapshots displayed | Focused UI checks passed after fixes; bill category field is omitted and historical paid bills without subcategories remain editable | Passed | `ledger-page.spec.ts` |
